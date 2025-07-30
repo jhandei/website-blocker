@@ -7,11 +7,13 @@ A powerful browser extension that helps you stay focused and productive by block
 ## ✨ Features
 
 - **🎯 Smart Blocking**: Blocks entire domains including all subdomains
+- **🔐 Password Protection**: Optional password to prevent disabling or removing blocked sites
 - **🔄 Easy Toggle**: Quickly enable/disable blocking with one click
 - **➕ Add Sites**: Simple interface to add new websites to block
 - **🗂️ Manage Lists**: View and remove blocked websites easily
 - **🎨 Beautiful UI**: Modern, clean interface with a productivity-focused design
 - **💭 Motivational Messages**: Encouraging messages when sites are blocked
+- **🚨 Emergency Override**: Safety feature to disable password after 5 failed attempts
 - **⚡ Fast & Lightweight**: Uses Chrome's latest blocking technology for optimal performance
 
 ## 🚀 Installation
@@ -73,6 +75,29 @@ A powerful browser extension that helps you stay focused and productive by block
 - Use the toggle switch in the popup to quickly enable or disable all blocking
 - When disabled, you can access all websites normally
 - Settings are saved and will persist across browser sessions
+- **With password protection**: Disabling requires entering your password
+
+### 🔐 Password Protection
+
+**Setting Up Password Protection:**
+1. Click "Set Password" in the extension popup
+2. Enter a password (minimum 4 characters)
+3. Password protection is now active!
+
+**What Password Protection Does:**
+- **Prevents disabling**: Requires password to turn off blocking
+- **Prevents removal**: Requires password to remove websites from blocked list
+- **Adding sites**: Still allowed without password (helps build good habits)
+
+**Managing Your Password:**
+- **Change Password**: Click "Change Password" → Enter current → Set new password
+- **Remove Protection**: Click "Change Password" → Enter current → Choose "Remove password"
+- **Emergency Override**: After 5 failed attempts, option to disable protection
+
+**Security Notes:**
+- Password is hashed and stored locally in your browser
+- Only you can access or reset it
+- Emergency override prevents permanent lockout
 
 ## 🛠️ How It Works
 
@@ -168,8 +193,10 @@ Found a bug or want to suggest a feature? This extension is designed to be simpl
 
 - ⏰ **Time-based blocking**: Block sites during specific hours
 - 📊 **Usage statistics**: Track time saved by blocking
-- 🔐 **Password protection**: Require password to disable blocking
+- ✅ **Password protection**: ✅ **IMPLEMENTED!** Require password to disable blocking
 - 📱 **Mobile sync**: Sync with mobile browsers
+- 🏢 **Workplace mode**: Enhanced blocking for office environments
+- 📈 **Analytics dashboard**: Track your productivity improvements
 
 ## 📄 License
 

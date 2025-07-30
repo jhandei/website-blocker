@@ -7,26 +7,51 @@ document.addEventListener('DOMContentLoaded', async () => {
   const addBtn = document.getElementById('addBtn');
   const sitesList = document.getElementById('sitesList');
   const status = document.getElementById('status');
+  const passwordBtn = document.getElementById('passwordBtn');
+  const passwordStatus = document.getElementById('passwordStatus');
+  const passwordModal = document.getElementById('passwordModal');
+  const passwordInput = document.getElementById('passwordInput');
+  const modalConfirm = document.getElementById('modalConfirm');
+  const modalCancel = document.getElementById('modalCancel');
+  const modalTitle = document.getElementById('modalTitle');
+  const modalStatus = document.getElementById('modalStatus');
   
   // Load current settings
   await loadSettings();
   
   // Event listeners
-  enableToggle.addEventListener('click', toggleBlocking);
+  enableToggle.addEventListener('click', handleToggleClick);
   addBtn.addEventListener('click', addWebsite);
+  passwordBtn.addEventListener('click', handlePasswordBtn);
+  modalConfirm.addEventListener('click', handleModalConfirm);
+  modalCancel.addEventListener('click', closeModal);
   websiteInput.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') {
       addWebsite();
     }
   });
   
+  // Modal functionality
+  passwordModal.addEventListener('click', (e) => {
+    if (e.target === passwordModal) {
+      closeModal();
+    }
+  });
+  
+  passwordInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') {
+      handleModalConfirm();
+    }
+  });
+  
   // Load and display current settings
   async function loadSettings() {
     try {
-      const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'browserInfo']);
+      const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'browserInfo', 'passwordHash']);
       const blockedSites = result.blockedSites || [];
       const isEnabled = result.isEnabled !== false;
       const browserInfo = result.browserInfo || 'unknown';
+      const hasPassword = !!result.passwordHash;
       
       console.log(`🌐 Extension running on: ${browserInfo}`);
       
@@ -35,6 +60,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       
       // Display blocked sites
       displayBlockedSites(blockedSites);
+      
+      // Update password status
+      updatePasswordStatus(hasPassword);
       
       // Show browser-specific tips if needed
       if (browserInfo === 'brave' && blockedSites.length === 0) {
@@ -45,6 +73,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (error) {
       showStatus('Error loading settings', 'error');
       console.error('Error loading settings:', error);
+    }
+  }
+  
+  // Handle toggle click (with password protection)
+  async function handleToggleClick() {
+    try {
+      const result = await chrome.storage.sync.get(['isEnabled', 'passwordHash']);
+      const currentState = result.isEnabled !== false;
+      const hasPassword = !!result.passwordHash;
+      
+      // If disabling and password is set, require password
+      if (currentState && hasPassword) {
+        await showPasswordModal('Disable Blocking', 'Enter password to disable website blocking:');
+        // If we get here, password was correct, proceed with toggle
+        await toggleBlocking();
+      } else {
+        // No password required for enabling, or no password set
+        await toggleBlocking();
+      }
+    } catch (error) {
+      if (error.message !== 'Password prompt cancelled') {
+        showStatus('Error: ' + error.message, 'error');
+        console.error('Error in toggle handler:', error);
+      }
     }
   }
   
@@ -115,12 +167,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
   
-  // Remove a website from the blocked list
+  // Remove a website from the blocked list (with password protection)
   async function removeWebsite(website) {
     console.log('removeWebsite called for:', website); // Debug log
     try {
-      const result = await chrome.storage.sync.get(['blockedSites']);
-      const blockedSites = result.blockedSites || [];
+      const result = await chrome.storage.sync.get(['passwordHash']);
+      const hasPassword = !!result.passwordHash;
+      
+      // If password is set, require it for removal
+      if (hasPassword) {
+        await showPasswordModal('Remove Website', `Enter password to remove ${website}:`);
+        // If we get here, password was correct
+      }
+      
+      // Proceed with removal
+      const blockedResult = await chrome.storage.sync.get(['blockedSites']);
+      const blockedSites = blockedResult.blockedSites || [];
       console.log('Before removal:', blockedSites); // Debug log
       
       const updatedSites = blockedSites.filter(site => site !== website);
@@ -130,8 +192,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       displayBlockedSites(updatedSites);
       showStatus(`Removed ${website} from blocked list!`, 'success');
     } catch (error) {
-      showStatus('Error removing website: ' + error.message, 'error');
-      console.error('Error removing website:', error);
+      if (error.message !== 'Password prompt cancelled') {
+        showStatus('Error removing website: ' + error.message, 'error');
+        console.error('Error removing website:', error);
+      }
     }
   }
   
@@ -180,5 +244,178 @@ document.addEventListener('DOMContentLoaded', async () => {
     return domainRegex.test(domain) && domain.includes('.');
   }
   
-  // Note: removeWebsite is now called via event listeners, not globally
+  // Password management functions
+  async function hashPassword(password) {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(password);
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  
+  async function verifyPassword(password) {
+    const result = await chrome.storage.sync.get(['passwordHash']);
+    if (!result.passwordHash) return false;
+    
+    const inputHash = await hashPassword(password);
+    return inputHash === result.passwordHash;
+  }
+  
+  async function setPassword(password) {
+    const hash = await hashPassword(password);
+    await chrome.storage.sync.set({ passwordHash: hash });
+  }
+  
+  async function removePassword() {
+    await chrome.storage.sync.remove(['passwordHash']);
+  }
+  
+  // Password UI functions
+  function updatePasswordStatus(hasPassword) {
+    if (hasPassword) {
+      passwordStatus.textContent = '🔒 Password protection enabled';
+      passwordStatus.style.color = '#4CAF50';
+      passwordBtn.textContent = 'Change Password';
+    } else {
+      passwordStatus.textContent = '🔓 No password protection';
+      passwordStatus.style.color = '#ff9800';
+      passwordBtn.textContent = 'Set Password';
+    }
+  }
+  
+  async function handlePasswordBtn() {
+    const result = await chrome.storage.sync.get(['passwordHash']);
+    const hasPassword = !!result.passwordHash;
+    
+    if (hasPassword) {
+      // Change or remove password
+      try {
+        await showPasswordModal('Current Password', 'Enter your current password:');
+        // Password verified, show options
+        const action = confirm('Password verified!\n\nOK = Change password\nCancel = Remove password');
+        if (action) {
+          // Change password
+          const newPassword = prompt('Enter new password:');
+          if (newPassword && newPassword.length >= 4) {
+            await setPassword(newPassword);
+            updatePasswordStatus(true);
+            showStatus('Password changed successfully!', 'success');
+          } else if (newPassword !== null) {
+            showStatus('Password must be at least 4 characters', 'error');
+          }
+        } else {
+          // Remove password
+          await removePassword();
+          updatePasswordStatus(false);
+          showStatus('Password protection removed', 'success');
+        }
+      } catch (error) {
+        if (error.message !== 'Password prompt cancelled') {
+          showStatus('Error: ' + error.message, 'error');
+        }
+      }
+    } else {
+      // Set new password
+      const password = prompt('Set a password to protect this extension:\n(minimum 4 characters)');
+      if (password && password.length >= 4) {
+        await setPassword(password);
+        updatePasswordStatus(true);
+        showStatus('Password protection enabled!', 'success');
+      } else if (password !== null) {
+        showStatus('Password must be at least 4 characters', 'error');
+      }
+    }
+  }
+  
+  // Modal functions
+  let currentModalResolve = null;
+  let currentModalReject = null;
+  
+  function showPasswordModal(title, message) {
+    return new Promise((resolve, reject) => {
+      currentModalResolve = resolve;
+      currentModalReject = reject;
+      
+      modalTitle.textContent = title;
+      passwordInput.placeholder = message || 'Enter password';
+      passwordInput.value = '';
+      modalStatus.style.display = 'none';
+      passwordModal.style.display = 'block';
+      passwordInput.focus();
+    });
+  }
+  
+  function closeModal() {
+    passwordModal.style.display = 'none';
+    if (currentModalReject) {
+      currentModalReject(new Error('Password prompt cancelled'));
+      currentModalReject = null;
+      currentModalResolve = null;
+    }
+  }
+  
+  async function handleModalConfirm() {
+    const password = passwordInput.value;
+    if (!password) {
+      modalStatus.textContent = 'Please enter a password';
+      modalStatus.className = 'status error';
+      modalStatus.style.display = 'block';
+      return;
+    }
+    
+    try {
+      const isValid = await verifyPassword(password);
+      if (isValid) {
+        // Reset failed attempts on successful login
+        await chrome.storage.sync.remove(['failedAttempts']);
+        passwordModal.style.display = 'none';
+        if (currentModalResolve) {
+          currentModalResolve(true);
+          currentModalResolve = null;
+          currentModalReject = null;
+        }
+      } else {
+        // Track failed attempts
+        const result = await chrome.storage.sync.get(['failedAttempts']);
+        const failedAttempts = (result.failedAttempts || 0) + 1;
+        await chrome.storage.sync.set({ failedAttempts });
+        
+        modalStatus.textContent = `Incorrect password (${failedAttempts}/5 attempts)`;
+        modalStatus.className = 'status error';
+        modalStatus.style.display = 'block';
+        passwordInput.value = '';
+        passwordInput.focus();
+        
+        // Emergency override after 5 failed attempts
+        if (failedAttempts >= 5) {
+          const override = confirm(
+            '5 failed password attempts.\n\n' +
+            'Emergency Override:\n' +
+            'OK = Disable password protection\n' +
+            'Cancel = Keep trying'
+          );
+          if (override) {
+            await removePassword();
+            await chrome.storage.sync.remove(['failedAttempts']);
+            passwordModal.style.display = 'none';
+            updatePasswordStatus(false);
+            showStatus('Password protection disabled via emergency override', 'error');
+            if (currentModalResolve) {
+              currentModalResolve(true);
+              currentModalResolve = null;
+              currentModalReject = null;
+            }
+          } else {
+            await chrome.storage.sync.set({ failedAttempts: 0 });
+          }
+        }
+      }
+    } catch (error) {
+      modalStatus.textContent = 'Error verifying password';
+      modalStatus.className = 'status error';
+      modalStatus.style.display = 'block';
+    }
+  }
+  
+  // Make functions globally accessible for event handlers
+  window.removeWebsite = removeWebsite;
 }); 

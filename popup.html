@@ -5,11 +5,13 @@
   <style>
     body {
       width: 350px;
+      max-height: 600px;
       padding: 0;
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
       color: white;
+      overflow-y: auto;
     }
     
     .header {
@@ -197,6 +199,89 @@
       background: rgba(244, 67, 54, 0.2);
       color: #f44336;
     }
+    
+    .password-section {
+      margin-top: 20px;
+      padding: 15px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 10px;
+    }
+    
+    .password-section h3 {
+      margin: 0 0 15px 0;
+      font-size: 1.1rem;
+      font-weight: 500;
+    }
+    
+    .password-status {
+      margin-bottom: 10px;
+      font-size: 0.9rem;
+      opacity: 0.9;
+    }
+    
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.2);
+      color: white;
+    }
+    
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.3);
+      transform: translateY(-1px);
+    }
+    
+    .modal {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.7);
+      z-index: 1000;
+    }
+    
+    .modal-content {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      padding: 30px;
+      border-radius: 15px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+      color: white;
+      min-width: 300px;
+      text-align: center;
+    }
+    
+    .modal-content h3 {
+      margin: 0 0 20px 0;
+      font-size: 1.3rem;
+      font-weight: 400;
+    }
+    
+    .modal-content input {
+      width: 100%;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.9);
+      color: #333;
+      font-size: 1rem;
+      margin-bottom: 20px;
+      box-sizing: border-box;
+    }
+    
+    .modal-buttons {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+    
+    .modal-buttons .btn {
+      flex: 1;
+      max-width: 120px;
+    }
   </style>
 </head>
 <body>
@@ -227,6 +312,25 @@
     <div class="sites-list">
       <h3>Blocked Websites</h3>
       <div id="sitesList"></div>
+    </div>
+    
+    <div class="password-section">
+      <h3>🔐 Password Protection</h3>
+      <div id="passwordStatus" class="password-status"></div>
+      <button class="btn btn-secondary" id="passwordBtn">Set Password</button>
+    </div>
+  </div>
+  
+  <!-- Password Modal -->
+  <div id="passwordModal" class="modal">
+    <div class="modal-content">
+      <h3 id="modalTitle">Enter Password</h3>
+      <input type="password" id="passwordInput" placeholder="Enter password">
+      <div class="modal-buttons">
+        <button class="btn btn-primary" id="modalConfirm">Confirm</button>
+        <button class="btn btn-secondary" id="modalCancel">Cancel</button>
+      </div>
+      <div id="modalStatus" class="status" style="display: none;"></div>
     </div>
   </div>
   
