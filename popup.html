@@ -96,7 +96,8 @@
     
     .input-group {
       display: flex;
-      gap: 8px;
+      gap: 6px;
+      align-items: center;
     }
     
     .input-group input {
@@ -107,10 +108,37 @@
       background: rgba(255, 255, 255, 0.9);
       color: #333;
       font-size: 0.9rem;
+      transition: all 0.3s ease;
     }
     
     .input-group input::placeholder {
       color: #666;
+    }
+    
+    .current-site-hint {
+      margin-top: 8px;
+      padding: 8px 12px;
+      background: rgba(76, 175, 80, 0.1);
+      border-radius: 5px;
+      border-left: 3px solid #4CAF50;
+      font-size: 0.85rem;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      animation: slideIn 0.3s ease-out;
+    }
+    
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    .hint-icon {
+      font-size: 1rem;
+    }
+    
+    .hint-text {
+      opacity: 0.9;
     }
     
     .btn {
@@ -229,6 +257,19 @@
       transform: translateY(-1px);
     }
     
+    .btn-small {
+      background: rgba(255, 255, 255, 0.2);
+      color: white;
+      padding: 10px 12px;
+      min-width: auto;
+      font-size: 0.9rem;
+    }
+    
+    .btn-small:hover {
+      background: rgba(255, 255, 255, 0.3);
+      transform: translateY(-1px);
+    }
+    
     .modal {
       display: none;
       position: fixed;
@@ -303,7 +344,12 @@
       <h3>Add Website to Block</h3>
       <div class="input-group">
         <input type="text" id="websiteInput" placeholder="e.g., facebook.com, twitter.com">
+        <button class="btn btn-small" id="refreshBtn" title="Refresh current site">🔄</button>
         <button class="btn btn-primary" id="addBtn">Add</button>
+      </div>
+      <div class="current-site-hint" id="currentSiteHint" style="display: none;">
+        <span class="hint-icon">💡</span>
+        <span class="hint-text">Current website detected and prefilled!</span>
       </div>
     </div>
     

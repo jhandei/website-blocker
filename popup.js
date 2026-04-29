@@ -15,19 +15,37 @@ document.addEventListener('DOMContentLoaded', async () => {
   const modalCancel = document.getElementById('modalCancel');
   const modalTitle = document.getElementById('modalTitle');
   const modalStatus = document.getElementById('modalStatus');
+  const refreshBtn = document.getElementById('refreshBtn');
   
   // Load current settings
   await loadSettings();
   
+  // Prefill current website
+  await prefillCurrentWebsite();
+  
   // Event listeners
   enableToggle.addEventListener('click', handleToggleClick);
   addBtn.addEventListener('click', addWebsite);
+  refreshBtn.addEventListener('click', refreshCurrentSite);
   passwordBtn.addEventListener('click', handlePasswordBtn);
   modalConfirm.addEventListener('click', handleModalConfirm);
   modalCancel.addEventListener('click', closeModal);
   websiteInput.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') {
       addWebsite();
+    }
+  });
+  
+  // Clear styling when user starts typing
+  websiteInput.addEventListener('input', () => {
+    if (websiteInput.style.borderLeft) {
+      websiteInput.style.background = 'rgba(255, 255, 255, 0.9)';
+      websiteInput.style.borderLeft = '';
+      
+      const currentSiteHint = document.getElementById('currentSiteHint');
+      if (currentSiteHint) {
+        currentSiteHint.style.display = 'none';
+      }
     }
   });
   
@@ -159,6 +177,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       await chrome.storage.sync.set({ blockedSites });
       
       websiteInput.value = '';
+      websiteInput.style.background = 'rgba(255, 255, 255, 0.9)';
+      websiteInput.style.borderLeft = '';
+      
+      // Hide current site hint
+      const currentSiteHint = document.getElementById('currentSiteHint');
+      if (currentSiteHint) {
+        currentSiteHint.style.display = 'none';
+      }
+      
       displayBlockedSites(blockedSites);
       showStatus(`Added ${cleanWebsite} to blocked list!`, 'success');
     } catch (error) {
@@ -413,6 +440,83 @@ document.addEventListener('DOMContentLoaded', async () => {
       modalStatus.textContent = 'Error verifying password';
       modalStatus.className = 'status error';
       modalStatus.style.display = 'block';
+    }
+  }
+  
+     // Refresh current site detection
+  async function refreshCurrentSite() {
+    // Clear current input and styling
+    websiteInput.value = '';
+    websiteInput.style.background = 'rgba(255, 255, 255, 0.9)';
+    websiteInput.style.borderLeft = '';
+    websiteInput.placeholder = 'Detecting current website...';
+    
+    const currentSiteHint = document.getElementById('currentSiteHint');
+    if (currentSiteHint) {
+      currentSiteHint.style.display = 'none';
+    }
+    
+    // Re-detect current website
+    await prefillCurrentWebsite();
+  }
+
+   // Prefill current website hostname
+  async function prefillCurrentWebsite() {
+    try {
+      // Get the current active tab
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      
+      if (tab && tab.url) {
+        const url = new URL(tab.url);
+        const hostname = url.hostname.toLowerCase();
+        
+        // Skip chrome:// and extension:// URLs
+        if (hostname.startsWith('chrome') || hostname.startsWith('extension') || hostname === '') {
+          return;
+        }
+        
+        // Clean the hostname (remove www.)
+        const cleanHostname = hostname.replace(/^www\./, '');
+        
+        // Check if it's already blocked
+        const result = await chrome.storage.sync.get(['blockedSites']);
+        const blockedSites = result.blockedSites || [];
+        const isAlreadyBlocked = blockedSites.some(site => {
+          const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '').toLowerCase();
+          return cleanSite === cleanHostname || hostname === cleanSite;
+        });
+        
+        if (isAlreadyBlocked) {
+          // Show that current site is already blocked
+          websiteInput.placeholder = `${cleanHostname} (already blocked)`;
+          websiteInput.style.background = 'rgba(244, 67, 54, 0.1)';
+          websiteInput.style.borderLeft = '3px solid #f44336';
+        } else {
+          // Prefill with current hostname
+          websiteInput.value = cleanHostname;
+          websiteInput.placeholder = 'e.g., facebook.com, twitter.com';
+          websiteInput.style.background = 'rgba(76, 175, 80, 0.1)';
+          websiteInput.style.borderLeft = '3px solid #4CAF50';
+          
+          // Show hint about current site
+          const currentSiteHint = document.getElementById('currentSiteHint');
+          if (currentSiteHint) {
+            currentSiteHint.style.display = 'flex';
+            const hintText = currentSiteHint.querySelector('.hint-text');
+            if (hintText) {
+              hintText.textContent = `Current website (${cleanHostname}) detected and prefilled!`;
+            }
+          }
+          
+          // Show helpful message
+          showStatus(`Ready to block current site: ${cleanHostname}`, 'success');
+        }
+        
+        console.log(`🌐 Current site: ${cleanHostname} (blocked: ${isAlreadyBlocked})`);
+      }
+    } catch (error) {
+      console.log('Could not get current tab info:', error);
+      // This is normal when popup is opened from extensions page
     }
   }
   

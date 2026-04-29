@@ -9,6 +9,7 @@ A powerful browser extension that helps you stay focused and productive by block
 - **🎯 Smart Blocking**: Blocks entire domains including all subdomains
 - **🔐 Password Protection**: Optional password to prevent disabling or removing blocked sites
 - **🔄 Easy Toggle**: Quickly enable/disable blocking with one click
+- **🎯 Smart Detection**: Automatically detects and prefills the current website
 - **➕ Add Sites**: Simple interface to add new websites to block
 - **🗂️ Manage Lists**: View and remove blocked websites easily
 - **🎨 Beautiful UI**: Modern, clean interface with a productivity-focused design
@@ -60,9 +61,11 @@ A powerful browser extension that helps you stay focused and productive by block
 ### Adding Websites to Block
 
 1. Open the extension popup
-2. Type a website domain in the input field (e.g., `facebook.com`, `twitter.com`)
-3. Click "Add" or press Enter
-4. The website will be immediately blocked
+2. **Smart Detection**: The current website is automatically detected and prefilled!
+3. **Manual Entry**: Or type any website domain (e.g., `facebook.com`, `twitter.com`) 
+4. **Quick Add**: Click "Add" or press Enter
+5. **Refresh Detection**: Click 🔄 to re-detect the current website
+6. The website will be immediately blocked
 
 ### Managing Blocked Sites
 
