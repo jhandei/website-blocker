@@ -102,6 +102,14 @@ A powerful browser extension that helps you stay focused and productive by block
 - Only you can access or reset it
 - Emergency override prevents permanent lockout
 
+### 🔐 Password Hardening
+
+The extension enforces security through escalating lockout and delayed actions:
+
+- **Escalating Lockout**: Failed password attempts trigger progressively longer lockout periods, replacing the old emergency override system
+- **15-Minute Mandatory Wait**: Disabling blocking, removing sites, or removing password protection requires a 15-minute waiting period after the action is requested—providing time to reconsider irreversible changes
+- **1-Hour Forgot-Password Recovery**: If you forget your password, a 1-hour recovery delay is enforced before you can reset it, preventing unauthorized access attempts
+
 ## 🛠️ How It Works
 
 The extension uses the latest **Manifest V3** technology with:
@@ -142,6 +150,14 @@ The extension automatically handles:
 - **Protocols**: Works with both `http://` and `https://`
 - **URL cleaning**: Automatically removes `www.` and protocols from your input
 
+## ⏰ Site Access Scheduler
+
+Control when you can access blocked sites with daily time windows:
+
+- **Per-Site Scheduling**: Set a daily allowed window for each blocked site (e.g., "9am–5pm only")
+- **Instant Disable**: Turning a schedule off takes effect immediately
+- **Next-Day Activation**: When password protection is enabled, turning on a schedule (or editing an existing one) takes effect starting the next day—preventing last-minute changes to bypass protection
+
 ## 🛡️ Privacy & Permissions
 
 This extension:
@@ -154,6 +170,7 @@ This extension:
 - `storage`: Save your blocked sites list
 - `tabs`: Monitor page navigation
 - `declarativeNetRequest`: Block requests to specified sites
+- `alarms`: Apply delayed unlocks and schedule changes even while the popup is closed
 
 ## 🐛 Troubleshooting
 
@@ -194,7 +211,7 @@ To update the extension:
 
 Found a bug or want to suggest a feature? This extension is designed to be simple and effective. Common feature requests:
 
-- ⏰ **Time-based blocking**: Block sites during specific hours
+- ⏰ **Time-based blocking**: ✅ **IMPLEMENTED!** Set a daily allowed window per site
 - 📊 **Usage statistics**: Track time saved by blocking
 - ✅ **Password protection**: ✅ **IMPLEMENTED!** Require password to disable blocking
 - 📱 **Mobile sync**: Sync with mobile browsers
