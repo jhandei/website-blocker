@@ -1,3 +1,5 @@
+importScripts('lib/domain.js', 'lib/schedule.js');
+
 // Background script for Website Blocker extension
 // Compatible with Chrome, Brave, Edge, and other Chromium-based browsers
 
@@ -49,7 +51,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 
 // Listen for storage changes and update rules
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'sync' && (changes.blockedSites || changes.isEnabled)) {
+  if (namespace === 'sync' && (changes.blockedSites || changes.isEnabled || changes.schedules)) {
     updateBlockingRules();
   }
 });
@@ -57,11 +59,11 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
 // Update declarative net request rules
 async function updateBlockingRules() {
   try {
-    const { blockedSites = [], isEnabled = true } = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
-    
+    const { blockedSites = [], isEnabled = true, schedules = {} } =
+      await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'schedules']);
+
     console.log('Updating blocking rules for Chromium browsers (Chrome/Brave/Edge). Sites:', blockedSites, 'Enabled:', isEnabled);
-    
-    // Get existing rules to clear them properly
+
     let existingRuleIds = [];
     try {
       const existingRules = await chrome.declarativeNetRequest.getDynamicRules();
@@ -70,8 +72,7 @@ async function updateBlockingRules() {
     } catch (getRulesError) {
       console.warn('Could not get existing rules:', getRulesError);
     }
-    
-    // Clear existing rules with proper IDs
+
     if (existingRuleIds.length > 0) {
       try {
         await chrome.declarativeNetRequest.updateDynamicRules({
@@ -80,7 +81,6 @@ async function updateBlockingRules() {
         console.log('✅ Cleared', existingRuleIds.length, 'existing rules');
       } catch (clearError) {
         console.warn('Could not clear some existing rules:', clearError);
-        // Try to clear with a broader range as fallback
         try {
           await chrome.declarativeNetRequest.updateDynamicRules({
             removeRuleIds: Array.from({ length: 2000 }, (_, i) => i + 1)
@@ -90,21 +90,24 @@ async function updateBlockingRules() {
         }
       }
     }
-    
+
     if (!isEnabled || blockedSites.length === 0) {
       console.log('Blocking disabled or no sites to block');
       return;
     }
-    
-    // Create new blocking rules with guaranteed unique IDs
+
+    const now = new Date();
     const rules = [];
-    let ruleId = 1; // Start with ID 1 and increment for each rule
-    
-    blockedSites.forEach((site, index) => {
-      // Remove protocol and www if present
-      const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '');
-      
-      // Rule for subdomains (*.example.com)
+    let ruleId = 1;
+
+    blockedSites.forEach((site) => {
+      const cleanSite = cleanDomain(site);
+
+      if (isSiteAllowedBySchedule(schedules[cleanSite], now)) {
+        console.log('⏰ Skipping block rule for', cleanSite, '- inside its allowed window');
+        return;
+      }
+
       rules.push({
         id: ruleId++,
         priority: 1,
@@ -114,8 +117,7 @@ async function updateBlockingRules() {
           resourceTypes: ["main_frame"]
         }
       });
-      
-      // Rule for exact domain (example.com)
+
       rules.push({
         id: ruleId++,
         priority: 1,
@@ -126,8 +128,7 @@ async function updateBlockingRules() {
         }
       });
     });
-    
-    // Add rules with better error handling
+
     if (rules.length > 0) {
       try {
         await chrome.declarativeNetRequest.updateDynamicRules({
@@ -137,8 +138,6 @@ async function updateBlockingRules() {
         console.log('Rule IDs used:', rules.map(r => r.id));
       } catch (addError) {
         console.error('❌ Error adding new rules:', addError);
-        
-        // Try adding rules one by one to identify problematic rules
         console.log('Attempting to add rules individually...');
         let successCount = 0;
         for (const rule of rules) {
@@ -156,7 +155,6 @@ async function updateBlockingRules() {
     }
   } catch (error) {
     console.error('❌ Error updating blocking rules:', error);
-    // If declarativeNetRequest fails (can happen in some Chromium browsers), fall back to content scripts
     console.log('Falling back to content script blocking for maximum compatibility');
   }
 }
@@ -165,12 +163,12 @@ async function updateBlockingRules() {
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && tab.url) {
     try {
-      const { blockedSites = [], isEnabled = true } = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
-      
-      if (isEnabled && isBlocked(tab.url, blockedSites)) {
+      const { blockedSites = [], isEnabled = true, schedules = {} } =
+        await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'schedules']);
+
+      if (isEnabled && isUrlCurrentlyBlocked(tab.url, blockedSites, schedules)) {
         console.log('🚫 Blocking URL:', tab.url);
-        
-        // Inject blocking message with enhanced compatibility
+
         try {
           await chrome.scripting.executeScript({
             target: { tabId: tabId },
@@ -180,7 +178,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
           console.log('✅ Successfully injected blocking message');
         } catch (injectError) {
           console.error('❌ Error injecting script (this can happen in some browsers):', injectError);
-          // Some browsers might block script injection, but content script should still work
         }
       }
     } catch (error) {
@@ -189,15 +186,13 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   }
 });
 
-// Check if URL is blocked
-function isBlocked(url, blockedSites) {
+function isUrlCurrentlyBlocked(url, blockedSites, schedules) {
   try {
-    const urlObj = new URL(url);
-    const hostname = urlObj.hostname.toLowerCase();
-    
-    return blockedSites.some(site => {
-      const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '').toLowerCase();
-      return hostname === cleanSite || hostname.endsWith('.' + cleanSite);
+    const hostname = new URL(url).hostname.toLowerCase();
+    return blockedSites.some((site) => {
+      if (!hostnameMatchesDomain(hostname, site)) return false;
+      const cleanSite = cleanDomain(site);
+      return !isSiteAllowedBySchedule(schedules[cleanSite], new Date());
     });
   } catch (error) {
     return false;
