@@ -1,4 +1,4 @@
-importScripts('lib/domain.js', 'lib/schedule.js');
+importScripts('lib/domain.js', 'lib/schedule.js', 'lib/pending.js');
 
 // Background script for Website Blocker extension
 // Compatible with Chrome, Brave, Edge, and other Chromium-based browsers
@@ -11,14 +11,49 @@ function ensurePeriodicAlarm() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === PERIODIC_ALARM_NAME) {
-    updateBlockingRules();
+    applyDuePendingUnlocks().then(() => updateBlockingRules());
   }
 });
 
 chrome.runtime.onStartup.addListener(() => {
   ensurePeriodicAlarm();
-  updateBlockingRules();
+  applyDuePendingUnlocks().then(() => updateBlockingRules());
 });
+
+// Apply any pending mandatory-wait-timer unlock actions whose delay has elapsed
+async function applyDuePendingUnlocks() {
+  const { pendingUnlocks = [] } = await chrome.storage.sync.get(['pendingUnlocks']);
+  if (pendingUnlocks.length === 0) return;
+
+  const now = Date.now();
+  const due = pendingUnlocks.filter((item) => isDue(item.readyAt, now));
+  if (due.length === 0) return;
+
+  const remaining = pendingUnlocks.filter((item) => !isDue(item.readyAt, now));
+
+  let disableRequested = false;
+  let removePasswordRequested = false;
+  const sitesToRemove = [];
+  for (const item of due) {
+    if (item.type === 'disable') disableRequested = true;
+    if (item.type === 'removePassword') removePasswordRequested = true;
+    if (item.type === 'removeSite' && item.site) sitesToRemove.push(item.site);
+  }
+
+  const { blockedSites = [] } = await chrome.storage.sync.get(['blockedSites']);
+  const updates = { pendingUnlocks: remaining };
+  if (disableRequested) updates.isEnabled = false;
+  if (sitesToRemove.length > 0) {
+    updates.blockedSites = blockedSites.filter((site) => !sitesToRemove.includes(site));
+  }
+  await chrome.storage.sync.set(updates);
+
+  if (removePasswordRequested) {
+    await chrome.storage.sync.remove(['passwordHash', 'passwordFailCount', 'passwordLockoutUntil']);
+  }
+
+  console.log('✅ Applied', due.length, 'due pending unlock(s):', due.map((item) => item.type));
+}
 
 // Browser detection for optimized experience
 const getBrowserInfo = () => {
