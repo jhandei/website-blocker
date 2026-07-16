@@ -11,13 +11,17 @@ function ensurePeriodicAlarm() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === PERIODIC_ALARM_NAME) {
-    applyDuePendingUnlocks().then(() => updateBlockingRules());
+    applyDuePendingUnlocks()
+      .then(() => promoteDueSchedules())
+      .then(() => updateBlockingRules());
   }
 });
 
 chrome.runtime.onStartup.addListener(() => {
   ensurePeriodicAlarm();
-  applyDuePendingUnlocks().then(() => updateBlockingRules());
+  applyDuePendingUnlocks()
+    .then(() => promoteDueSchedules())
+    .then(() => updateBlockingRules());
 });
 
 // Apply any pending mandatory-wait-timer unlock actions whose delay has elapsed
@@ -53,6 +57,34 @@ async function applyDuePendingUnlocks() {
   }
 
   console.log('✅ Applied', due.length, 'due pending unlock(s):', due.map((item) => item.type));
+}
+
+// Promote any staged per-site schedule changes whose effective date has arrived
+// from `pendingSchedules` into the live `schedules` key.
+async function promoteDueSchedules() {
+  const { pendingSchedules = {}, schedules = {} } =
+    await chrome.storage.sync.get(['pendingSchedules', 'schedules']);
+  const domains = Object.keys(pendingSchedules);
+  if (domains.length === 0) return;
+
+  const today = todayDateString();
+  const nextSchedules = { ...schedules };
+  const nextPending = { ...pendingSchedules };
+  let changed = false;
+
+  for (const domain of domains) {
+    const pending = pendingSchedules[domain];
+    if (isDateDue(pending.effectiveDate, today)) {
+      nextSchedules[domain] = { enabled: pending.enabled, start: pending.start, end: pending.end };
+      delete nextPending[domain];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    await chrome.storage.sync.set({ schedules: nextSchedules, pendingSchedules: nextPending });
+    console.log('✅ Promoted schedule(s) for:', domains.filter((d) => !nextPending[d]));
+  }
 }
 
 // Browser detection for optimized experience
