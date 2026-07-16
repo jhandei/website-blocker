@@ -16,8 +16,80 @@ document.addEventListener('DOMContentLoaded', async () => {
   const modalTitle = document.getElementById('modalTitle');
   const modalStatus = document.getElementById('modalStatus');
   const refreshBtn = document.getElementById('refreshBtn');
+  const pendingSection = document.getElementById('pendingSection');
+  const pendingList = document.getElementById('pendingList');
+  const UNLOCK_DELAY_MINUTES = 15;
+  let pendingRenderIntervalId = null;
 
   let lockoutIntervalId = null;
+
+  async function queuePendingUnlock(type, site) {
+    const { pendingUnlocks = [] } = await chrome.storage.sync.get(['pendingUnlocks']);
+    const alreadyQueued = pendingUnlocks.some((item) => item.type === type && item.site === site);
+    if (alreadyQueued) {
+      await renderPendingChanges();
+      return;
+    }
+    const id = `${type}-${site || 'global'}-${Date.now()}`;
+    const readyAt = computeReadyAt(Date.now(), UNLOCK_DELAY_MINUTES);
+    pendingUnlocks.push({ id, type, site, readyAt });
+    await chrome.storage.sync.set({ pendingUnlocks });
+    await renderPendingChanges();
+  }
+
+  async function cancelPendingUnlock(id) {
+    const { pendingUnlocks = [] } = await chrome.storage.sync.get(['pendingUnlocks']);
+    const updated = pendingUnlocks.filter((item) => item.id !== id);
+    await chrome.storage.sync.set({ pendingUnlocks: updated });
+    await renderPendingChanges();
+  }
+
+  function describePendingUnlock(item) {
+    if (item.type === 'disable') return 'Disable blocking';
+    if (item.type === 'removeSite') return `Remove ${item.site} from blocked list`;
+    if (item.type === 'removePassword') return 'Remove password protection';
+    return 'Unknown pending change';
+  }
+
+  async function renderPendingChanges() {
+    const { pendingUnlocks = [] } = await chrome.storage.sync.get(['pendingUnlocks']);
+
+    if (pendingUnlocks.length === 0) {
+      pendingSection.style.display = 'none';
+      pendingList.innerHTML = '';
+      if (pendingRenderIntervalId) {
+        clearInterval(pendingRenderIntervalId);
+        pendingRenderIntervalId = null;
+      }
+      return;
+    }
+
+    pendingSection.style.display = 'block';
+    const now = Date.now();
+    pendingList.innerHTML = pendingUnlocks
+      .map((item) => {
+        const remaining = remainingMs(item.readyAt, now);
+        const countdown = remaining > 0 ? formatSeconds(remaining / 1000) : 'applying now...';
+        return `
+          <div class="site-item">
+            <span class="site-name">${describePendingUnlock(item)} — ${countdown}</span>
+            <button class="btn btn-danger" data-pending-id="${item.id}">Cancel</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    pendingList.querySelectorAll('button[data-pending-id]').forEach((button) => {
+      button.addEventListener('click', (e) => {
+        const id = e.target.getAttribute('data-pending-id');
+        cancelPendingUnlock(id);
+      });
+    });
+
+    if (!pendingRenderIntervalId) {
+      pendingRenderIntervalId = setInterval(renderPendingChanges, 1000);
+    }
+  }
 
   async function getActiveLockout() {
     const { passwordLockoutUntil = 0 } = await chrome.storage.sync.get(['passwordLockoutUntil']);
@@ -67,7 +139,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load current settings
   await loadSettings();
-  
+
+  await renderPendingChanges();
+
   // Prefill current website
   await prefillCurrentWebsite();
   
@@ -149,14 +223,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       const result = await chrome.storage.sync.get(['isEnabled', 'passwordHash']);
       const currentState = result.isEnabled !== false;
       const hasPassword = !!result.passwordHash;
-      
-      // If disabling and password is set, require password
-      if (currentState && hasPassword) {
-        await showPasswordModal('Disable Blocking', 'Enter password to disable website blocking:');
-        // If we get here, password was correct, proceed with toggle
+
+      if (!currentState) {
         await toggleBlocking();
+        return;
+      }
+
+      if (hasPassword) {
+        await showPasswordModal('Disable Blocking', 'Enter password to disable website blocking:');
+        await queuePendingUnlock('disable');
+        showStatus(`Disabling scheduled in ${UNLOCK_DELAY_MINUTES} minutes — see Pending Changes below.`, 'success');
       } else {
-        // No password required for enabling, or no password set
         await toggleBlocking();
       }
     } catch (error) {
@@ -245,27 +322,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   
   // Remove a website from the blocked list (with password protection)
   async function removeWebsite(website) {
-    console.log('removeWebsite called for:', website); // Debug log
+    console.log('removeWebsite called for:', website);
     try {
       const result = await chrome.storage.sync.get(['passwordHash']);
       const hasPassword = !!result.passwordHash;
-      
-      // If password is set, require it for removal
+
       if (hasPassword) {
         await showPasswordModal('Remove Website', `Enter password to remove ${website}:`);
-        // If we get here, password was correct
+        await queuePendingUnlock('removeSite', website);
+        showStatus(`Removal of ${website} scheduled in ${UNLOCK_DELAY_MINUTES} minutes — see Pending Changes below.`, 'success');
+        return;
       }
-      
-      // Proceed with removal
+
       const blockedResult = await chrome.storage.sync.get(['blockedSites']);
       const blockedSites = blockedResult.blockedSites || [];
-      console.log('Before removal:', blockedSites); // Debug log
-      
       const updatedSites = blockedSites.filter(site => site !== website);
-      console.log('After removal:', updatedSites); // Debug log
-      
       await chrome.storage.sync.set({ blockedSites: updatedSites });
-      displayBlockedSites(updatedSites);
+      await displayBlockedSites(updatedSites);
       showStatus(`Removed ${website} from blocked list!`, 'success');
     } catch (error) {
       if (error.message !== 'Password prompt cancelled') {

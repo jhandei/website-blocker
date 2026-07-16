@@ -234,8 +234,21 @@
       background: rgba(255, 255, 255, 0.1);
       border-radius: 10px;
     }
-    
+
     .password-section h3 {
+      margin: 0 0 15px 0;
+      font-size: 1.1rem;
+      font-weight: 500;
+    }
+
+    .pending-section {
+      margin-top: 20px;
+      padding: 15px;
+      background: rgba(255, 152, 0, 0.15);
+      border-radius: 10px;
+    }
+
+    .pending-section h3 {
       margin: 0 0 15px 0;
       font-size: 1.1rem;
       font-weight: 500;
@@ -359,7 +372,12 @@
       <h3>Blocked Websites</h3>
       <div id="sitesList"></div>
     </div>
-    
+
+    <div class="pending-section" id="pendingSection" style="display: none;">
+      <h3>⏳ Pending Changes</h3>
+      <div id="pendingList"></div>
+    </div>
+
     <div class="password-section">
       <h3>🔐 Password Protection</h3>
       <div id="passwordStatus" class="password-status"></div>
