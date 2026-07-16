@@ -217,8 +217,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       enableToggle.classList.toggle('active', isEnabled);
       
       // Display blocked sites
-      displayBlockedSites(blockedSites);
-      
+      await displayBlockedSites(blockedSites);
+
       // Update password status
       updatePasswordStatus(hasPassword);
       
@@ -329,7 +329,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentSiteHint.style.display = 'none';
       }
       
-      displayBlockedSites(blockedSites);
+      await displayBlockedSites(blockedSites);
       showStatus(`Added ${cleanWebsite} to blocked list!`, 'success');
     } catch (error) {
       showStatus('Error adding website: ' + error.message, 'error');
@@ -365,25 +365,63 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
   
-  // Display the list of blocked sites
-  function displayBlockedSites(sites) {
+  // Describe a site's schedule state for display
+  function describeSchedule(schedule, pending) {
+    if (pending) {
+      return pending.enabled
+        ? `Change pending — allowed ${pending.start}–${pending.end} daily starting tomorrow`
+        : 'Change pending — always blocked starting tomorrow';
+    }
+    if (schedule && schedule.enabled) {
+      return `Allowed ${schedule.start}–${schedule.end} daily`;
+    }
+    return 'Always blocked';
+  }
+
+  // Display the list of blocked sites (with per-site schedule editor)
+  async function displayBlockedSites(sites) {
     if (sites.length === 0) {
       sitesList.innerHTML = '<div class="empty-state">No websites blocked yet</div>';
       return;
     }
-    
+
+    const { schedules = {}, pendingSchedules = {} } =
+      await chrome.storage.sync.get(['schedules', 'pendingSchedules']);
+
     sitesList.innerHTML = sites
-      .map(site => `
-        <div class="site-item">
-          <span class="site-name">${site}</span>
-          <button class="btn btn-danger" data-site="${site}">Remove</button>
-        </div>
-      `)
+      .map((site) => {
+        const domain = cleanDomain(site);
+        const schedule = schedules[domain];
+        const pending = pendingSchedules[domain];
+        const statusText = describeSchedule(schedule, pending);
+        const source = pending || schedule || {};
+        const start = source.start || '18:00';
+        const end = source.end || '19:00';
+        const checked = schedule && schedule.enabled ? 'checked' : '';
+
+        return `
+          <div class="site-item">
+            <div class="site-row">
+              <span class="site-name">${site}</span>
+              <div class="site-actions">
+                <button class="btn btn-small btn-schedule-toggle" data-site="${site}">⏰</button>
+                <button class="btn btn-danger" data-site="${site}">Remove</button>
+              </div>
+            </div>
+            <div class="schedule-status">${statusText}</div>
+            <div class="schedule-editor" data-editor-for="${site}" style="display:none;">
+              <label><input type="checkbox" class="schedule-enabled-input" data-site="${site}" ${checked}> Allow during window</label>
+              <input type="time" class="schedule-start-input" data-site="${site}" value="${start}">
+              <span>to</span>
+              <input type="time" class="schedule-end-input" data-site="${site}" value="${end}">
+              <button class="btn btn-primary btn-small schedule-save-btn" data-site="${site}">Save</button>
+            </div>
+          </div>
+        `;
+      })
       .join('');
-    
-    // Add event listeners to remove buttons
-    const removeButtons = sitesList.querySelectorAll('.btn-danger');
-    removeButtons.forEach(button => {
+
+    sitesList.querySelectorAll('.btn-danger[data-site]').forEach((button) => {
       button.addEventListener('click', (e) => {
         const site = e.target.getAttribute('data-site');
         if (site) {
@@ -391,6 +429,80 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       });
     });
+
+    sitesList.querySelectorAll('.btn-schedule-toggle').forEach((button) => {
+      button.addEventListener('click', (e) => {
+        const site = e.target.getAttribute('data-site');
+        const editor = sitesList.querySelector(`.schedule-editor[data-editor-for="${site}"]`);
+        if (editor) {
+          editor.style.display = editor.style.display === 'none' ? 'flex' : 'none';
+        }
+      });
+    });
+
+    sitesList.querySelectorAll('.schedule-save-btn').forEach((button) => {
+      button.addEventListener('click', (e) => {
+        const site = e.target.getAttribute('data-site');
+        saveSiteSchedule(site);
+      });
+    });
+  }
+
+  // Save (or clear) the allowed-window schedule for a single site
+  async function saveSiteSchedule(site) {
+    const domain = cleanDomain(site);
+    const editor = sitesList.querySelector(`.schedule-editor[data-editor-for="${site}"]`);
+    const enabledInput = editor.querySelector('.schedule-enabled-input');
+    const startInput = editor.querySelector('.schedule-start-input');
+    const endInput = editor.querySelector('.schedule-end-input');
+
+    const enabled = enabledInput.checked;
+    const start = startInput.value;
+    const end = endInput.value;
+
+    const refresh = async () => {
+      const { blockedSites = [] } = await chrome.storage.sync.get(['blockedSites']);
+      await displayBlockedSites(blockedSites);
+    };
+
+    const { schedules = {}, passwordHash } = await chrome.storage.sync.get(['schedules', 'passwordHash']);
+
+    if (!enabled) {
+      const updated = { ...schedules };
+      delete updated[domain];
+      await chrome.storage.sync.set({ schedules: updated });
+      showStatus(`Schedule removed for ${site} — always blocked.`, 'success');
+      await refresh();
+      return;
+    }
+
+    if (!start || !end) {
+      showStatus('Please set both a start and end time.', 'error');
+      return;
+    }
+
+    if (passwordHash) {
+      try {
+        await showPasswordModal('Change Schedule', `Enter password to allow ${site} during ${start}–${end}:`);
+        const { pendingSchedules = {} } = await chrome.storage.sync.get(['pendingSchedules']);
+        const updatedPending = {
+          ...pendingSchedules,
+          [domain]: { enabled: true, start, end, effectiveDate: tomorrowDateString() },
+        };
+        await chrome.storage.sync.set({ pendingSchedules: updatedPending });
+        showStatus(`Schedule for ${site} will start tomorrow.`, 'success');
+        await refresh();
+      } catch (error) {
+        if (error.message !== 'Password prompt cancelled') {
+          showStatus('Error: ' + error.message, 'error');
+        }
+      }
+    } else {
+      const updated = { ...schedules, [domain]: { enabled: true, start, end } };
+      await chrome.storage.sync.set({ schedules: updated });
+      showStatus(`${site} now allowed ${start}–${end} daily.`, 'success');
+      await refresh();
+    }
   }
   
   // Show status message

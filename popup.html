@@ -183,16 +183,48 @@
     }
     
     .site-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+      display: block;
       padding: 12px;
       margin-bottom: 8px;
       background: rgba(255, 255, 255, 0.1);
       border-radius: 8px;
       transition: background 0.3s;
     }
-    
+
+    .site-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .site-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .schedule-status {
+      margin-top: 4px;
+      font-size: 0.75rem;
+      opacity: 0.8;
+    }
+
+    .schedule-editor {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.2);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.85rem;
+    }
+
+    .schedule-editor input[type="time"] {
+      padding: 4px 6px;
+      border-radius: 4px;
+      border: none;
+    }
+
     .site-item:hover {
       background: rgba(255, 255, 255, 0.15);
     }
