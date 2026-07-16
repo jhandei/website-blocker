@@ -15,6 +15,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const modalCancel = document.getElementById('modalCancel');
   const modalTitle = document.getElementById('modalTitle');
   const modalStatus = document.getElementById('modalStatus');
+  const modalChangeBtn = document.getElementById('modalChangeBtn');
+  const modalRemoveBtn = document.getElementById('modalRemoveBtn');
+  let currentModalMode = 'verify';
   const refreshBtn = document.getElementById('refreshBtn');
   const pendingSection = document.getElementById('pendingSection');
   const pendingList = document.getElementById('pendingList');
@@ -160,6 +163,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   passwordBtn.addEventListener('click', handlePasswordBtn);
   modalConfirm.addEventListener('click', handleModalConfirm);
   modalCancel.addEventListener('click', closeModal);
+  modalChangeBtn.addEventListener('click', handleChangePasswordClick);
+  modalRemoveBtn.addEventListener('click', handleRemovePasswordClick);
   websiteInput.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') {
       addWebsite();
@@ -446,43 +451,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function handlePasswordBtn() {
     const result = await chrome.storage.sync.get(['passwordHash']);
     const hasPassword = !!result.passwordHash;
-    
+
     if (hasPassword) {
-      // Change or remove password
       try {
-        await showPasswordModal('Current Password', 'Enter your current password:');
-        // Password verified, show options
-        const action = confirm('Password verified!\n\nOK = Change password\nCancel = Remove password');
-        if (action) {
-          // Change password
-          const newPassword = prompt('Enter new password:');
-          if (newPassword && newPassword.length >= 4) {
-            await setPassword(newPassword);
-            updatePasswordStatus(true);
-            showStatus('Password changed successfully!', 'success');
-          } else if (newPassword !== null) {
-            showStatus('Password must be at least 4 characters', 'error');
-          }
-        } else {
-          // Remove password
-          await removePassword();
-          updatePasswordStatus(false);
-          showStatus('Password protection removed', 'success');
-        }
+        await showPasswordModal('Verify Password', 'Enter your current password to manage protection:');
+        showManageOptions();
       } catch (error) {
         if (error.message !== 'Password prompt cancelled') {
           showStatus('Error: ' + error.message, 'error');
         }
       }
     } else {
-      // Set new password
-      const password = prompt('Set a password to protect this extension:\n(minimum 4 characters)');
-      if (password && password.length >= 4) {
-        await setPassword(password);
-        updatePasswordStatus(true);
-        showStatus('Password protection enabled!', 'success');
-      } else if (password !== null) {
-        showStatus('Password must be at least 4 characters', 'error');
+      try {
+        const newPassword = await showNewPasswordModal('Set Password', 'Choose a password (min 4 characters):');
+        if (newPassword) {
+          await setPassword(newPassword);
+          updatePasswordStatus(true);
+          showStatus('Password protection enabled!', 'success');
+        }
+      } catch (error) {
+        if (error.message !== 'Password prompt cancelled') {
+          showStatus('Error: ' + error.message, 'error');
+        }
       }
     }
   }
@@ -490,9 +480,65 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Modal functions
   let currentModalResolve = null;
   let currentModalReject = null;
-  
+
+  function resetModalToVerifyMode() {
+    currentModalMode = 'verify';
+    passwordInput.style.display = 'block';
+    passwordInput.type = 'password';
+    modalConfirm.style.display = 'inline-block';
+    modalChangeBtn.style.display = 'none';
+    modalRemoveBtn.style.display = 'none';
+    modalCancel.textContent = 'Cancel';
+  }
+
+  function showManageOptions() {
+    modalTitle.textContent = 'Manage Password';
+    passwordInput.style.display = 'none';
+    modalConfirm.style.display = 'none';
+    modalChangeBtn.style.display = 'inline-block';
+    modalRemoveBtn.style.display = 'inline-block';
+    modalCancel.textContent = 'Close';
+    modalStatus.style.display = 'none';
+    recoverySection.style.display = 'none';
+    passwordModal.style.display = 'block';
+  }
+
+  function showNewPasswordModal(title, message) {
+    currentModalMode = 'setNew';
+    return new Promise((resolve, reject) => {
+      currentModalResolve = resolve;
+      currentModalReject = reject;
+      resetModalToVerifyMode();
+      currentModalMode = 'setNew';
+      modalTitle.textContent = title;
+      passwordInput.placeholder = message || 'Enter new password (min 4 characters)';
+      passwordInput.value = '';
+      modalStatus.style.display = 'none';
+      passwordModal.style.display = 'block';
+      passwordInput.focus();
+    });
+  }
+
+  async function handleChangePasswordClick() {
+    passwordModal.style.display = 'none';
+    const newPassword = await showNewPasswordModal('Change Password', 'Enter new password (min 4 characters):');
+    if (newPassword) {
+      await setPassword(newPassword);
+      updatePasswordStatus(true);
+      showStatus('Password changed successfully!', 'success');
+    }
+  }
+
+  async function handleRemovePasswordClick() {
+    passwordModal.style.display = 'none';
+    resetModalToVerifyMode();
+    await queuePendingUnlock('removePassword');
+    showStatus(`Password removal scheduled in ${UNLOCK_DELAY_MINUTES} minutes — see Pending Changes below.`, 'success');
+  }
+
   function showPasswordModal(title, message) {
     return new Promise((resolve, reject) => {
+      resetModalToVerifyMode();
       currentModalResolve = resolve;
       currentModalReject = reject;
 
@@ -599,6 +645,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function handleModalConfirm() {
+    if (currentModalMode === 'setNew') {
+      const value = passwordInput.value;
+      if (!value || value.length < 4) {
+        modalStatus.textContent = 'Password must be at least 4 characters';
+        modalStatus.className = 'status error';
+        modalStatus.style.display = 'block';
+        return;
+      }
+      passwordModal.style.display = 'none';
+      if (currentModalResolve) {
+        currentModalResolve(value);
+        currentModalResolve = null;
+        currentModalReject = null;
+      }
+      return;
+    }
+
     const lockout = await getActiveLockout();
     if (lockout.active) {
       modalStatus.textContent = `Too many attempts. Try again in ${formatSeconds(lockout.remainingMs / 1000)}.`;
