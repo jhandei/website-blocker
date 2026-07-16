@@ -16,7 +16,55 @@ document.addEventListener('DOMContentLoaded', async () => {
   const modalTitle = document.getElementById('modalTitle');
   const modalStatus = document.getElementById('modalStatus');
   const refreshBtn = document.getElementById('refreshBtn');
-  
+
+  let lockoutIntervalId = null;
+
+  async function getActiveLockout() {
+    const { passwordLockoutUntil = 0 } = await chrome.storage.sync.get(['passwordLockoutUntil']);
+    const remaining = remainingMs(passwordLockoutUntil, Date.now());
+    return { active: remaining > 0, remainingMs: remaining };
+  }
+
+  function formatSeconds(totalSeconds) {
+    const seconds = Math.max(0, Math.ceil(totalSeconds));
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return m > 0 ? `${m}m ${s}s` : `${s}s`;
+  }
+
+  async function updateLockoutUI() {
+    const lockout = await getActiveLockout();
+    if (lockout.active) {
+      passwordInput.disabled = true;
+      modalConfirm.disabled = true;
+      modalStatus.textContent = `Too many attempts. Try again in ${formatSeconds(lockout.remainingMs / 1000)}.`;
+      modalStatus.className = 'status error';
+      modalStatus.style.display = 'block';
+
+      if (!lockoutIntervalId) {
+        lockoutIntervalId = setInterval(async () => {
+          const stillLocked = await getActiveLockout();
+          if (!stillLocked.active) {
+            clearInterval(lockoutIntervalId);
+            lockoutIntervalId = null;
+            passwordInput.disabled = false;
+            modalConfirm.disabled = false;
+            modalStatus.style.display = 'none';
+          } else {
+            modalStatus.textContent = `Too many attempts. Try again in ${formatSeconds(stillLocked.remainingMs / 1000)}.`;
+          }
+        }, 1000);
+      }
+    } else {
+      passwordInput.disabled = false;
+      modalConfirm.disabled = false;
+      if (lockoutIntervalId) {
+        clearInterval(lockoutIntervalId);
+        lockoutIntervalId = null;
+      }
+    }
+  }
+
   // Load current settings
   await loadSettings();
   
@@ -66,6 +114,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function loadSettings() {
     try {
       const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'browserInfo', 'passwordHash']);
+      await chrome.storage.sync.remove(['failedAttempts']);
       const blockedSites = result.blockedSites || [];
       const isEnabled = result.isEnabled !== false;
       const browserInfo = result.browserInfo || 'unknown';
@@ -368,19 +417,32 @@ document.addEventListener('DOMContentLoaded', async () => {
       modalStatus.style.display = 'none';
       passwordModal.style.display = 'block';
       passwordInput.focus();
+      updateLockoutUI();
     });
   }
-  
+
   function closeModal() {
     passwordModal.style.display = 'none';
+    if (lockoutIntervalId) {
+      clearInterval(lockoutIntervalId);
+      lockoutIntervalId = null;
+    }
     if (currentModalReject) {
       currentModalReject(new Error('Password prompt cancelled'));
       currentModalReject = null;
       currentModalResolve = null;
     }
   }
-  
+
   async function handleModalConfirm() {
+    const lockout = await getActiveLockout();
+    if (lockout.active) {
+      modalStatus.textContent = `Too many attempts. Try again in ${formatSeconds(lockout.remainingMs / 1000)}.`;
+      modalStatus.className = 'status error';
+      modalStatus.style.display = 'block';
+      return;
+    }
+
     const password = passwordInput.value;
     if (!password) {
       modalStatus.textContent = 'Please enter a password';
@@ -388,12 +450,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       modalStatus.style.display = 'block';
       return;
     }
-    
+
     try {
       const isValid = await verifyPassword(password);
       if (isValid) {
-        // Reset failed attempts on successful login
-        await chrome.storage.sync.remove(['failedAttempts']);
+        await chrome.storage.sync.set({ passwordFailCount: 0 });
+        await chrome.storage.sync.remove(['passwordLockoutUntil']);
         passwordModal.style.display = 'none';
         if (currentModalResolve) {
           currentModalResolve(true);
@@ -401,40 +463,25 @@ document.addEventListener('DOMContentLoaded', async () => {
           currentModalReject = null;
         }
       } else {
-        // Track failed attempts
-        const result = await chrome.storage.sync.get(['failedAttempts']);
-        const failedAttempts = (result.failedAttempts || 0) + 1;
-        await chrome.storage.sync.set({ failedAttempts });
-        
-        modalStatus.textContent = `Incorrect password (${failedAttempts}/5 attempts)`;
+        const { passwordFailCount = 0 } = await chrome.storage.sync.get(['passwordFailCount']);
+        const newFailCount = passwordFailCount + 1;
+        const lockoutSeconds = getLockoutSeconds(newFailCount);
+        const updates = { passwordFailCount: newFailCount };
+        if (lockoutSeconds > 0) {
+          updates.passwordLockoutUntil = Date.now() + lockoutSeconds * 1000;
+        }
+        await chrome.storage.sync.set(updates);
+
+        if (lockoutSeconds > 0) {
+          modalStatus.textContent = `Incorrect password. Try again in ${formatSeconds(lockoutSeconds)}.`;
+        } else {
+          modalStatus.textContent = `Incorrect password (attempt ${newFailCount})`;
+        }
         modalStatus.className = 'status error';
         modalStatus.style.display = 'block';
         passwordInput.value = '';
         passwordInput.focus();
-        
-        // Emergency override after 5 failed attempts
-        if (failedAttempts >= 5) {
-          const override = confirm(
-            '5 failed password attempts.\n\n' +
-            'Emergency Override:\n' +
-            'OK = Disable password protection\n' +
-            'Cancel = Keep trying'
-          );
-          if (override) {
-            await removePassword();
-            await chrome.storage.sync.remove(['failedAttempts']);
-            passwordModal.style.display = 'none';
-            updatePasswordStatus(false);
-            showStatus('Password protection disabled via emergency override', 'error');
-            if (currentModalResolve) {
-              currentModalResolve(true);
-              currentModalResolve = null;
-              currentModalReject = null;
-            }
-          } else {
-            await chrome.storage.sync.set({ failedAttempts: 0 });
-          }
-        }
+        await updateLockoutUI();
       }
     } catch (error) {
       modalStatus.textContent = 'Error verifying password';
