@@ -470,7 +470,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!enabled) {
       const updated = { ...schedules };
       delete updated[domain];
-      await chrome.storage.sync.set({ schedules: updated });
+
+      const { pendingSchedules = {} } = await chrome.storage.sync.get(['pendingSchedules']);
+      const updatedPending = { ...pendingSchedules };
+      delete updatedPending[domain];
+
+      await chrome.storage.sync.set({ schedules: updated, pendingSchedules: updatedPending });
       showStatus(`Schedule removed for ${site} — always blocked.`, 'success');
       await refresh();
       return;
