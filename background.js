@@ -3,6 +3,23 @@ importScripts('lib/domain.js', 'lib/schedule.js');
 // Background script for Website Blocker extension
 // Compatible with Chrome, Brave, Edge, and other Chromium-based browsers
 
+const PERIODIC_ALARM_NAME = 'websiteBlockerPeriodicCheck';
+
+function ensurePeriodicAlarm() {
+  chrome.alarms.create(PERIODIC_ALARM_NAME, { periodInMinutes: 1 });
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === PERIODIC_ALARM_NAME) {
+    updateBlockingRules();
+  }
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensurePeriodicAlarm();
+  updateBlockingRules();
+});
+
 // Browser detection for optimized experience
 const getBrowserInfo = () => {
   const userAgent = navigator.userAgent;
@@ -36,15 +53,17 @@ chrome.runtime.onInstalled.addListener(async () => {
     }
     
     // Update blocking rules
+    ensurePeriodicAlarm();
     updateBlockingRules();
   } catch (error) {
     console.error('Installation error:', error);
     // Fallback initialization
-    await chrome.storage.sync.set({ 
+    await chrome.storage.sync.set({
       blockedSites: DEFAULT_BLOCKED_SITES,
       isEnabled: true,
       browserInfo: 'unknown'
     });
+    ensurePeriodicAlarm();
     updateBlockingRules();
   }
 });
