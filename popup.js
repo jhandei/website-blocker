@@ -21,6 +21,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const UNLOCK_DELAY_MINUTES = 15;
   let pendingRenderIntervalId = null;
 
+  const forgotPasswordBtn = document.getElementById('forgotPasswordBtn');
+  const recoverySection = document.getElementById('recoverySection');
+  const recoveryStatus = document.getElementById('recoveryStatus');
+  const recoveryConfirmBtn = document.getElementById('recoveryConfirmBtn');
+  const recoveryCancelBtn = document.getElementById('recoveryCancelBtn');
+  const RECOVERY_DELAY_MINUTES = 60;
+  let recoveryIntervalId = null;
+
   let lockoutIntervalId = null;
 
   async function queuePendingUnlock(type, site) {
@@ -183,6 +191,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       handleModalConfirm();
     }
   });
+
+  forgotPasswordBtn.addEventListener('click', startRecoveryFlow);
+  recoveryCancelBtn.addEventListener('click', cancelRecoveryFlow);
+  recoveryConfirmBtn.addEventListener('click', completeRecoveryFlow);
   
   // Load and display current settings
   async function loadSettings() {
@@ -483,7 +495,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return new Promise((resolve, reject) => {
       currentModalResolve = resolve;
       currentModalReject = reject;
-      
+
       modalTitle.textContent = title;
       passwordInput.placeholder = message || 'Enter password';
       passwordInput.value = '';
@@ -491,6 +503,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       passwordModal.style.display = 'block';
       passwordInput.focus();
       updateLockoutUI();
+      renderRecoveryStatus();
     });
   }
 
@@ -500,10 +513,88 @@ document.addEventListener('DOMContentLoaded', async () => {
       clearInterval(lockoutIntervalId);
       lockoutIntervalId = null;
     }
+    if (recoveryIntervalId) {
+      clearInterval(recoveryIntervalId);
+      recoveryIntervalId = null;
+    }
     if (currentModalReject) {
       currentModalReject(new Error('Password prompt cancelled'));
       currentModalReject = null;
       currentModalResolve = null;
+    }
+  }
+
+  // Forgot-password recovery flow (separate from the pending-unlock queue):
+  // a self-contained, storage-backed 1-hour mandatory delay after which the
+  // user may remove password protection themselves. Nothing auto-applies
+  // this — the user must click "Remove Password Now" once eligible, and that
+  // click re-validates the elapsed time rather than trusting UI state alone.
+  async function startRecoveryFlow() {
+    const { passwordRecovery } = await chrome.storage.sync.get(['passwordRecovery']);
+    if (!passwordRecovery) {
+      await chrome.storage.sync.set({ passwordRecovery: { requestedAt: Date.now() } });
+    }
+    await renderRecoveryStatus();
+  }
+
+  async function cancelRecoveryFlow() {
+    await chrome.storage.sync.remove(['passwordRecovery']);
+    if (recoveryIntervalId) {
+      clearInterval(recoveryIntervalId);
+      recoveryIntervalId = null;
+    }
+    recoverySection.style.display = 'none';
+  }
+
+  async function completeRecoveryFlow() {
+    const { passwordRecovery } = await chrome.storage.sync.get(['passwordRecovery']);
+    if (!passwordRecovery || !hasElapsed(passwordRecovery.requestedAt, RECOVERY_DELAY_MINUTES, Date.now())) {
+      return;
+    }
+    await removePassword();
+    await chrome.storage.sync.remove(['passwordRecovery', 'passwordFailCount', 'passwordLockoutUntil']);
+    updatePasswordStatus(false);
+    if (recoveryIntervalId) {
+      clearInterval(recoveryIntervalId);
+      recoveryIntervalId = null;
+    }
+    recoverySection.style.display = 'none';
+    passwordModal.style.display = 'none';
+    if (currentModalReject) {
+      currentModalReject(new Error('Password prompt cancelled'));
+      currentModalReject = null;
+      currentModalResolve = null;
+    }
+    showStatus('Password protection removed via recovery', 'success');
+  }
+
+  async function renderRecoveryStatus() {
+    const { passwordRecovery } = await chrome.storage.sync.get(['passwordRecovery']);
+    if (!passwordRecovery) {
+      recoverySection.style.display = 'none';
+      return;
+    }
+
+    recoverySection.style.display = 'block';
+
+    const tick = async () => {
+      const remaining = remainingMs(computeReadyAt(passwordRecovery.requestedAt, RECOVERY_DELAY_MINUTES), Date.now());
+      if (remaining <= 0) {
+        recoveryStatus.textContent = 'Recovery ready.';
+        recoveryConfirmBtn.style.display = 'inline-block';
+        if (recoveryIntervalId) {
+          clearInterval(recoveryIntervalId);
+          recoveryIntervalId = null;
+        }
+      } else {
+        recoveryStatus.textContent = `Recovery available in ${formatSeconds(remaining / 1000)}.`;
+        recoveryConfirmBtn.style.display = 'none';
+      }
+    };
+
+    await tick();
+    if (!recoveryIntervalId) {
+      recoveryIntervalId = setInterval(tick, 1000);
     }
   }
 
