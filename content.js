@@ -6,28 +6,29 @@
   
   try {
     // Get current settings with enhanced error handling
-    const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
+    const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'schedules']);
     const blockedSites = result.blockedSites || [];
     const isEnabled = result.isEnabled !== false;
-    
+    const schedules = result.schedules || {};
+
     console.log('📋 Blocked sites:', blockedSites, 'Enabled:', isEnabled);
-    
+
     if (!isEnabled) {
       console.log('🔓 Blocking is disabled');
       return;
     }
-    
-    // Check if current site should be blocked
+
     const currentUrl = window.location.href;
     const hostname = window.location.hostname.toLowerCase();
-    
+
     console.log('🌐 Checking hostname:', hostname);
-    
-    const isBlocked = blockedSites.some(site => {
-      const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '').toLowerCase();
-      const matches = hostname === cleanSite || hostname.endsWith('.' + cleanSite);
-      console.log(`🔍 Checking ${cleanSite} against ${hostname}: ${matches}`);
-      return matches;
+
+    const isBlocked = blockedSites.some((site) => {
+      if (!hostnameMatchesDomain(hostname, site)) return false;
+      const cleanSite = cleanDomain(site);
+      const allowed = isSiteAllowedBySchedule(schedules[cleanSite], new Date());
+      console.log(`🔍 Checking ${cleanSite} against ${hostname}: matched, allowed-by-schedule=${allowed}`);
+      return !allowed;
     });
     
     if (isBlocked) {

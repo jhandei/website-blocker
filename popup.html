@@ -183,16 +183,48 @@
     }
     
     .site-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+      display: block;
       padding: 12px;
       margin-bottom: 8px;
       background: rgba(255, 255, 255, 0.1);
       border-radius: 8px;
       transition: background 0.3s;
     }
-    
+
+    .site-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .site-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .schedule-status {
+      margin-top: 4px;
+      font-size: 0.75rem;
+      opacity: 0.8;
+    }
+
+    .schedule-editor {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.2);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.85rem;
+    }
+
+    .schedule-editor input[type="time"] {
+      padding: 4px 6px;
+      border-radius: 4px;
+      border: none;
+    }
+
     .site-item:hover {
       background: rgba(255, 255, 255, 0.15);
     }
@@ -234,8 +266,21 @@
       background: rgba(255, 255, 255, 0.1);
       border-radius: 10px;
     }
-    
+
     .password-section h3 {
+      margin: 0 0 15px 0;
+      font-size: 1.1rem;
+      font-weight: 500;
+    }
+
+    .pending-section {
+      margin-top: 20px;
+      padding: 15px;
+      background: rgba(255, 152, 0, 0.15);
+      border-radius: 10px;
+    }
+
+    .pending-section h3 {
       margin: 0 0 15px 0;
       font-size: 1.1rem;
       font-weight: 500;
@@ -359,7 +404,12 @@
       <h3>Blocked Websites</h3>
       <div id="sitesList"></div>
     </div>
-    
+
+    <div class="pending-section" id="pendingSection" style="display: none;">
+      <h3>⏳ Pending Changes</h3>
+      <div id="pendingList"></div>
+    </div>
+
     <div class="password-section">
       <h3>🔐 Password Protection</h3>
       <div id="passwordStatus" class="password-status"></div>
@@ -375,11 +425,25 @@
       <div class="modal-buttons">
         <button class="btn btn-primary" id="modalConfirm">Confirm</button>
         <button class="btn btn-secondary" id="modalCancel">Cancel</button>
+        <button class="btn btn-secondary" id="modalChangeBtn" style="display:none;">Change Password</button>
+        <button class="btn btn-danger" id="modalRemoveBtn" style="display:none;">Remove Password</button>
+      </div>
+      <button id="forgotPasswordBtn" style="background:none;border:none;color:#fff;text-decoration:underline;cursor:pointer;margin-top:10px;font-size:0.85rem;">Forgot password?</button>
+      <div id="recoverySection" style="display:none; margin-top: 15px;">
+        <div id="recoveryStatus" class="password-status"></div>
+        <div class="modal-buttons">
+          <button class="btn btn-danger" id="recoveryConfirmBtn" style="display:none;">Remove Password Now</button>
+          <button class="btn btn-secondary" id="recoveryCancelBtn">Cancel Recovery</button>
+        </div>
       </div>
       <div id="modalStatus" class="status" style="display: none;"></div>
     </div>
   </div>
   
+  <script src="lib/domain.js"></script>
+  <script src="lib/schedule.js"></script>
+  <script src="lib/lockout.js"></script>
+  <script src="lib/pending.js"></script>
   <script src="popup.js"></script>
 </body>
 </html> 

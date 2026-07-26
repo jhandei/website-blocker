@@ -1,0 +1,8 @@
+{
+  "name": "website-blocker",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node test/domain.test.js && node test/schedule.test.js && node test/lockout.test.js && node test/pending.test.js"
+  }
+}
