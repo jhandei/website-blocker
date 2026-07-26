@@ -354,7 +354,22 @@ document.addEventListener('DOMContentLoaded', async () => {
       const blockedResult = await chrome.storage.sync.get(['blockedSites']);
       const blockedSites = blockedResult.blockedSites || [];
       const updatedSites = blockedSites.filter(site => site !== website);
-      await chrome.storage.sync.set({ blockedSites: updatedSites });
+
+      // Also clear any live/staged schedule data for the removed site so a
+      // re-added site later doesn't inherit a stale schedule.
+      const domain = cleanDomain(website);
+      const { schedules = {}, pendingSchedules = {} } =
+        await chrome.storage.sync.get(['schedules', 'pendingSchedules']);
+      const updatedSchedules = { ...schedules };
+      const updatedPendingSchedules = { ...pendingSchedules };
+      delete updatedSchedules[domain];
+      delete updatedPendingSchedules[domain];
+
+      await chrome.storage.sync.set({
+        blockedSites: updatedSites,
+        schedules: updatedSchedules,
+        pendingSchedules: updatedPendingSchedules,
+      });
       await displayBlockedSites(updatedSites);
       showStatus(`Removed ${website} from blocked list!`, 'success');
     } catch (error) {

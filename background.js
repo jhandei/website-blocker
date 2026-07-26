@@ -49,6 +49,20 @@ async function applyDuePendingUnlocks() {
   if (disableRequested) updates.isEnabled = false;
   if (sitesToRemove.length > 0) {
     updates.blockedSites = blockedSites.filter((site) => !sitesToRemove.includes(site));
+
+    // Also clear any live/staged schedule data for the removed sites so a
+    // re-added site later doesn't inherit a stale schedule.
+    const { schedules = {}, pendingSchedules = {} } =
+      await chrome.storage.sync.get(['schedules', 'pendingSchedules']);
+    const nextSchedules = { ...schedules };
+    const nextPendingSchedules = { ...pendingSchedules };
+    for (const site of sitesToRemove) {
+      const domain = cleanDomain(site);
+      delete nextSchedules[domain];
+      delete nextPendingSchedules[domain];
+    }
+    updates.schedules = nextSchedules;
+    updates.pendingSchedules = nextPendingSchedules;
   }
   await chrome.storage.sync.set(updates);
 

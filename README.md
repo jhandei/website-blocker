@@ -14,7 +14,7 @@ A powerful browser extension that helps you stay focused and productive by block
 - **🗂️ Manage Lists**: View and remove blocked websites easily
 - **🎨 Beautiful UI**: Modern, clean interface with a productivity-focused design
 - **💭 Motivational Messages**: Encouraging messages when sites are blocked
-- **🚨 Emergency Override**: Safety feature to disable password after 5 failed attempts
+- **🔒 Escalating Lockout**: Failed password attempts trigger progressively longer lockouts instead of ever disabling protection
 - **⚡ Fast & Lightweight**: Uses Chrome's latest blocking technology for optimal performance
 
 ## 🚀 Installation
@@ -94,13 +94,14 @@ A powerful browser extension that helps you stay focused and productive by block
 
 **Managing Your Password:**
 - **Change Password**: Click "Change Password" → Enter current → Set new password
-- **Remove Protection**: Click "Change Password" → Enter current → Choose "Remove password"
-- **Emergency Override**: After 5 failed attempts, option to disable protection
+- **Remove Protection**: Click "Change Password" → Enter current → Choose "Remove password" → takes effect after a 15-minute mandatory wait (see Password Hardening below), not instantly
+- **Forgot Your Password?**: Use the "Forgot password?" link in the password prompt to start a recovery flow — a mandatory 1-hour delay, after which you can remove password protection yourself
 
 **Security Notes:**
 - Password is hashed and stored locally in your browser
 - Only you can access or reset it
-- Emergency override prevents permanent lockout
+- Wrong passwords never remove or disable protection — repeated failures trigger an escalating time-based lockout instead (see Password Hardening below)
+- If you've genuinely forgotten your password, the "Forgot password?" recovery flow (1-hour mandatory delay) is the only way to remove protection without the password itself
 
 ### 🔐 Password Hardening
 
