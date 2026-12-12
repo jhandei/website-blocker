@@ -148,18 +148,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     
-    // Clean up the input (remove protocol, www, trailing slash)
-    const cleanWebsite = website
-      .replace(/^(https?:\/\/)?(www\.)?/, '')
-      .replace(/\/$/, '')
-      .toLowerCase();
-    
-    console.log('Cleaned website:', cleanWebsite); // Debug log
-    
-    if (!isValidDomain(cleanWebsite)) {
-      showStatus('Please enter a valid domain (e.g., example.com)', 'error');
+    const rule = BlockMatcher.parseRule(website);
+
+    if (!rule) {
+      showStatus('Enter a domain or path (e.g., example.com or example.com/path)', 'error');
       return;
     }
+
+    // Store the canonical form so 'youtube.com/shorts/**' and 'youtube.com/shorts'
+    // are recognised as the same rule.
+    const cleanWebsite = rule.host + (rule.path || '');
     
     try {
       console.log('Getting storage...'); // Debug log
@@ -228,29 +226,32 @@ document.addEventListener('DOMContentLoaded', async () => {
   
   // Display the list of blocked sites
   function displayBlockedSites(sites) {
+    sitesList.textContent = '';
+
     if (sites.length === 0) {
-      sitesList.innerHTML = '<div class="empty-state">No websites blocked yet</div>';
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = 'No websites blocked yet';
+      sitesList.appendChild(empty);
       return;
     }
-    
-    sitesList.innerHTML = sites
-      .map(site => `
-        <div class="site-item">
-          <span class="site-name">${site}</span>
-          <button class="btn btn-danger" data-site="${site}">Remove</button>
-        </div>
-      `)
-      .join('');
-    
-    // Add event listeners to remove buttons
-    const removeButtons = sitesList.querySelectorAll('.btn-danger');
-    removeButtons.forEach(button => {
-      button.addEventListener('click', (e) => {
-        const site = e.target.getAttribute('data-site');
-        if (site) {
-          removeWebsite(site);
-        }
-      });
+
+    sites.forEach(site => {
+      const item = document.createElement('div');
+      item.className = 'site-item';
+
+      const name = document.createElement('span');
+      name.className = 'site-name';
+      name.textContent = site;
+
+      const button = document.createElement('button');
+      button.className = 'btn btn-danger';
+      button.textContent = 'Remove';
+      button.addEventListener('click', () => removeWebsite(site));
+
+      item.appendChild(name);
+      item.appendChild(button);
+      sitesList.appendChild(item);
     });
   }
   
@@ -263,12 +264,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     setTimeout(() => {
       status.style.display = 'none';
     }, 3000);
-  }
-  
-  // Validate domain format
-  function isValidDomain(domain) {
-    const domainRegex = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
-    return domainRegex.test(domain) && domain.includes('.');
   }
   
   // Password management functions
@@ -481,10 +476,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Check if it's already blocked
         const result = await chrome.storage.sync.get(['blockedSites']);
         const blockedSites = result.blockedSites || [];
-        const isAlreadyBlocked = blockedSites.some(site => {
-          const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '').toLowerCase();
-          return cleanSite === cleanHostname || hostname === cleanSite;
-        });
+        const isAlreadyBlocked = BlockMatcher.matchesUrl(tab.url, blockedSites);
         
         if (isAlreadyBlocked) {
           // Show that current site is already blocked
