@@ -67,6 +67,26 @@ A powerful browser extension that helps you stay focused and productive by block
 5. **Refresh Detection**: Click 🔄 to re-detect the current website
 6. The website will be immediately blocked
 
+### Blocking a path instead of a whole site
+
+Entries may include a path, so you can block part of a site while leaving the rest usable:
+
+| Entry | Blocks |
+|---|---|
+| `youtube.com` | The entire site, including subdomains |
+| `youtube.com/shorts` | `/shorts` and everything under it — the rest of YouTube still works |
+| `youtube.com/shorts/**` | Same as above; a trailing `/**` or `/*` is optional |
+| `youtube.com/watch` | Watch pages, including `?v=…` URLs |
+| `reddit.com/r/*/comments` | Comment pages in any subreddit — `*` matches within one path segment |
+
+Matching is case-insensitive and applies to subdomains, so `youtube.com/shorts` also
+covers `m.youtube.com/shorts`. A path must match up to a segment boundary, so
+`youtube.com/shorts` does not block `youtube.com/shortsomething`.
+
+Path rules that contain `*` are enforced by the in-page content script rather than at the
+network layer, so on a site that navigates client-side the block appears a moment after
+the URL changes rather than preventing the request.
+
 ### Managing Blocked Sites
 
 - **View All Blocked Sites**: See the complete list in the extension popup
