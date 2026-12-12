@@ -159,48 +159,78 @@
     }
   }
 
+  // Live view of the settings. Kept current by storage.onChanged so a long-lived tab
+  // honours rules added, removed, or toggled after it loaded.
+  const state = { blockedSites: [], isEnabled: true };
+  let watcher = null;
+
   // Content scripts run in an isolated world, so patching history.pushState here would
   // never observe the page's own calls. Polling is the reliable option, and it is only
   // installed on hosts that actually have a path rule.
-  function installUrlWatcher(blockedSites) {
+  function installUrlWatcher() {
     let lastUrl = window.location.href;
-    let timer = null;
 
     const check = () => {
       const url = window.location.href;
       if (url === lastUrl) return;
       lastUrl = url;
 
-      if (BlockMatcher.matchesUrl(url, blockedSites)) {
-        if (timer !== null) clearInterval(timer);
-        window.removeEventListener('popstate', check);
-        window.removeEventListener('hashchange', check);
-        renderBlockPage(url);
+      if (state.isEnabled && BlockMatcher.matchesUrl(url, state.blockedSites)) {
+        // Reload rather than drawing the block screen over a live SPA: the reload lands
+        // on DNR or the document_start check, stops the old page (and any playing
+        // media), and leaves a real history entry for Back to return from. The watcher
+        // stays installed in case this document is restored from the back/forward cache.
+        console.log('🚫 In-app navigation into a blocked path, reloading:', url);
+        location.reload();
       }
     };
 
-    timer = setInterval(check, 400);
+    const timer = setInterval(check, 400);
     window.addEventListener('popstate', check);
     window.addEventListener('hashchange', check);
 
     console.log('👀 Watching for in-app navigation on', window.location.hostname);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('popstate', check);
+      window.removeEventListener('hashchange', check);
+    };
+  }
+
+  // Install the watcher only while blocking is on and this host has a path rule.
+  function syncUrlWatcher() {
+    const wanted = state.isEnabled &&
+      BlockMatcher.hostHasPathRule(window.location.hostname, state.blockedSites);
+    if (wanted && !watcher) {
+      watcher = installUrlWatcher();
+    } else if (!wanted && watcher) {
+      watcher();
+      watcher = null;
+    }
   }
 
   try {
     // Get current settings with enhanced error handling
     const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
-    const blockedSites = result.blockedSites || [];
-    const isEnabled = result.isEnabled !== false;
+    state.blockedSites = result.blockedSites || [];
+    state.isEnabled = result.isEnabled !== false;
     
-    console.log('📋 Blocked sites:', blockedSites, 'Enabled:', isEnabled);
+    console.log('📋 Blocked sites:', state.blockedSites, 'Enabled:', state.isEnabled);
+
+    chrome.storage.onChanged.addListener((changes, namespace) => {
+      if (namespace !== 'sync') return;
+      if (changes.blockedSites) state.blockedSites = changes.blockedSites.newValue || [];
+      if (changes.isEnabled) state.isEnabled = changes.isEnabled.newValue !== false;
+      syncUrlWatcher();
+    });
     
-    if (!isEnabled) {
+    if (!state.isEnabled) {
       console.log('🔓 Blocking is disabled');
       return;
     }
     
     // Check if current site should be blocked
-    const isBlocked = BlockMatcher.matchesUrl(window.location.href, blockedSites);
+    const isBlocked = BlockMatcher.matchesUrl(window.location.href, state.blockedSites);
 
     if (isBlocked) {
       renderBlockPage(window.location.href);
@@ -211,9 +241,7 @@
     // into a blocked path without a page load (YouTube -> /shorts is client-side routing,
     // so neither DNR nor document_start fires). Watch for that.
     console.log('✅ Site is not blocked:', window.location.hostname);
-    if (BlockMatcher.hostHasPathRule(window.location.hostname, blockedSites)) {
-      installUrlWatcher(blockedSites);
-    }
+    syncUrlWatcher();
   } catch (error) {
     console.error('❌ Content script error:', error);
     // Even if there's an error, try to block common problematic sites
