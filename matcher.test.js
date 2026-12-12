@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseRule, matchesUrl } = require('./matcher.js');
+const { parseRule, matchesUrl, hostHasPathRule, toDnrRules } = require('./matcher.js');
 
 test('parseRule: bare domain has no path', () => {
   assert.deepStrictEqual(parseRule('youtube.com'), {
@@ -100,4 +100,44 @@ test('matchesUrl: non-http and unparseable urls are never blocked', () => {
   assert.strictEqual(matchesUrl('chrome://extensions', ['youtube.com']), false);
   assert.strictEqual(matchesUrl('file:///tmp/x.html', ['youtube.com']), false);
   assert.strictEqual(matchesUrl('gibberish', ['youtube.com']), false);
+});
+
+test('hostHasPathRule: true only when a path rule covers the host', () => {
+  assert.strictEqual(hostHasPathRule('youtube.com', ['youtube.com/shorts']), true);
+  assert.strictEqual(hostHasPathRule('m.youtube.com', ['youtube.com/shorts']), true);
+  assert.strictEqual(hostHasPathRule('youtube.com', ['youtube.com']), false);
+  assert.strictEqual(hostHasPathRule('github.com', ['youtube.com/shorts']), false);
+  assert.strictEqual(hostHasPathRule('youtube.com', []), false);
+});
+
+test('toDnrRules: domain rule emits the original pair of filters', () => {
+  const rules = toDnrRules(['youtube.com'], 1);
+  assert.deepStrictEqual(rules.map(r => r.condition.urlFilter), [
+    '*://youtube.com/*',
+    '*://*.youtube.com/*'
+  ]);
+  assert.deepStrictEqual(rules.map(r => r.id), [1, 2]);
+  assert.strictEqual(rules[0].action.type, 'block');
+  assert.deepStrictEqual(rules[0].condition.resourceTypes, ['main_frame']);
+});
+
+test('toDnrRules: path rule terminates with the DNR separator', () => {
+  const rules = toDnrRules(['youtube.com/shorts'], 1);
+  assert.deepStrictEqual(rules.map(r => r.condition.urlFilter), [
+    '*://youtube.com/shorts^',
+    '*://*.youtube.com/shorts^'
+  ]);
+});
+
+test('toDnrRules: wildcard path rules emit no DNR rule at all', () => {
+  assert.deepStrictEqual(toDnrRules(['reddit.com/r/*/comments'], 1), []);
+});
+
+test('toDnrRules: ids stay unique and sequential across mixed entries', () => {
+  const rules = toDnrRules(['youtube.com', 'reddit.com/r/*/comments', 'x.com/explore'], 1);
+  assert.deepStrictEqual(rules.map(r => r.id), [1, 2, 3, 4]);
+});
+
+test('toDnrRules: malformed entries are skipped', () => {
+  assert.deepStrictEqual(toDnrRules(['not a domain'], 1), []);
 });

@@ -63,10 +63,55 @@
     });
   }
 
+  // Used by the content script to decide whether the SPA watcher is worth installing.
+  function hostHasPathRule(hostname, entries) {
+    var h = String(hostname).toLowerCase();
+    return (entries || []).map(parseRule).filter(Boolean).some(function (rule) {
+      return rule.path !== null && hostMatches(h, rule.host);
+    });
+  }
+
+  function blockRule(id, urlFilter) {
+    return {
+      id: id,
+      priority: 1,
+      action: { type: 'block' },
+      condition: { urlFilter: urlFilter, resourceTypes: ['main_frame'] }
+    };
+  }
+
+  function toDnrRules(entries, startId) {
+    var id = startId;
+    var rules = [];
+
+    (entries || []).map(parseRule).filter(Boolean).forEach(function (rule) {
+      var suffix;
+      if (rule.path === null) {
+        suffix = '/*';
+      } else if (rule.path.indexOf('*') !== -1) {
+        // DNR's '*' crosses '/', so it is looser than pathToRegex. Emitting a rule here
+        // could block a URL matchesUrl would allow, and a network-level block cannot be
+        // undone in-page. The content script enforces these instead.
+        return;
+      } else {
+        // '^' is DNR's separator character; it also matches end-of-URL, which reproduces
+        // the ($|[/?]) boundary from pathToRegex.
+        suffix = rule.path + '^';
+      }
+
+      rules.push(blockRule(id++, '*://' + rule.host + suffix));
+      rules.push(blockRule(id++, '*://*.' + rule.host + suffix));
+    });
+
+    return rules;
+  }
+
   var BlockMatcher = {
     parseRule: parseRule,
     pathToRegex: pathToRegex,
-    matchesUrl: matchesUrl
+    matchesUrl: matchesUrl,
+    hostHasPathRule: hostHasPathRule,
+    toDnrRules: toDnrRules
   };
 
   root.BlockMatcher = BlockMatcher;
