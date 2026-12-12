@@ -14,7 +14,7 @@ A powerful browser extension that helps you stay focused and productive by block
 - **🗂️ Manage Lists**: View and remove blocked websites easily
 - **🎨 Beautiful UI**: Modern, clean interface with a productivity-focused design
 - **💭 Motivational Messages**: Encouraging messages when sites are blocked
-- **🚨 Emergency Override**: Safety feature to disable password after 5 failed attempts
+- **🔒 Escalating Lockout**: Failed password attempts trigger progressively longer lockouts instead of ever disabling protection
 - **⚡ Fast & Lightweight**: Uses Chrome's latest blocking technology for optimal performance
 
 ## 🚀 Installation
@@ -114,13 +114,22 @@ the URL changes rather than preventing the request.
 
 **Managing Your Password:**
 - **Change Password**: Click "Change Password" → Enter current → Set new password
-- **Remove Protection**: Click "Change Password" → Enter current → Choose "Remove password"
-- **Emergency Override**: After 5 failed attempts, option to disable protection
+- **Remove Protection**: Click "Change Password" → Enter current → Choose "Remove password" → takes effect after a 15-minute mandatory wait (see Password Hardening below), not instantly
+- **Forgot Your Password?**: Use the "Forgot password?" link in the password prompt to start a recovery flow — a mandatory 1-hour delay, after which you can remove password protection yourself
 
 **Security Notes:**
 - Password is hashed and stored locally in your browser
 - Only you can access or reset it
-- Emergency override prevents permanent lockout
+- Wrong passwords never remove or disable protection — repeated failures trigger an escalating time-based lockout instead (see Password Hardening below)
+- If you've genuinely forgotten your password, the "Forgot password?" recovery flow (1-hour mandatory delay) is the only way to remove protection without the password itself
+
+### 🔐 Password Hardening
+
+The extension enforces security through escalating lockout and delayed actions:
+
+- **Escalating Lockout**: Failed password attempts trigger progressively longer lockout periods, replacing the old emergency override system
+- **15-Minute Mandatory Wait**: Disabling blocking, removing sites, or removing password protection requires a 15-minute waiting period after the action is requested—providing time to reconsider irreversible changes
+- **1-Hour Forgot-Password Recovery**: If you forget your password, a 1-hour recovery delay is enforced before you can reset it, preventing unauthorized access attempts
 
 ## 🛠️ How It Works
 
@@ -162,6 +171,15 @@ The extension automatically handles:
 - **Protocols**: Works with both `http://` and `https://`
 - **URL cleaning**: Automatically removes `www.` and protocols from your input
 
+## ⏰ Site Access Scheduler
+
+Control when you can access blocked sites with daily time windows:
+
+- **Per-Site Scheduling**: Set a daily allowed window for each blocked site (e.g., "9am–5pm only")
+- **Works on Paths Too**: A path rule such as `youtube.com/shorts` gets its own schedule, independent of any rule for the whole domain
+- **Instant Disable**: Turning a schedule off takes effect immediately
+- **Next-Day Activation**: When password protection is enabled, turning on a schedule (or editing an existing one) takes effect starting the next day—preventing last-minute changes to bypass protection
+
 ## 🛡️ Privacy & Permissions
 
 This extension:
@@ -174,6 +192,7 @@ This extension:
 - `storage`: Save your blocked sites list
 - `tabs`: Monitor page navigation
 - `declarativeNetRequest`: Block requests to specified sites
+- `alarms`: Apply delayed unlocks and schedule changes even while the popup is closed
 
 ## 🐛 Troubleshooting
 
@@ -214,7 +233,7 @@ To update the extension:
 
 Found a bug or want to suggest a feature? This extension is designed to be simple and effective. Common feature requests:
 
-- ⏰ **Time-based blocking**: Block sites during specific hours
+- ⏰ **Time-based blocking**: ✅ **IMPLEMENTED!** Set a daily allowed window per site
 - 📊 **Usage statistics**: Track time saved by blocking
 - ✅ **Password protection**: ✅ **IMPLEMENTED!** Require password to disable blocking
 - 📱 **Mobile sync**: Sync with mobile browsers

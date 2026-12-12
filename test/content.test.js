@@ -17,7 +17,8 @@ async function loadPage(startUrl, store) {
   const ctx = {
     console: { log() {}, error() {} },
     URL,
-    setInterval: (f, ms) => { const t = setInterval(f, ms); page.timers.push(t); return t; },
+    // unref so a failed assertion (which skips page.close) can't keep the runner alive.
+    setInterval: (f, ms) => { const t = setInterval(f, ms); t.unref(); page.timers.push(t); return t; },
     clearInterval,
     MutationObserver: class { observe() {} },
     location: {
@@ -42,8 +43,9 @@ async function loadPage(startUrl, store) {
   ctx.self = ctx;
   ctx.globalThis = ctx;
   vm.createContext(ctx);
-  for (const f of ['matcher.js', 'content.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
+  // Same load order as manifest.json's content_scripts entry.
+  for (const f of ['lib/domain.js', 'lib/schedule.js', 'matcher.js', 'content.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx);
   }
   await sleep(20);
 
@@ -111,5 +113,53 @@ test('content: turning blocking on in an open tab starts enforcing path rules', 
   page.changeStorage({ isEnabled: { newValue: true } });
   await page.spaNavigate('https://youtube.com/shorts/abc');
   assert.strictEqual(page.reloads, 1);
+  page.close();
+});
+
+// A schedule window that contains the current minute: allowed right now.
+function openWindowNow() {
+  const fmt = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const now = Date.now();
+  return { enabled: true, start: fmt(new Date(now - 60000)), end: fmt(new Date(now + 120000)) };
+}
+
+test('content: a path rule inside its allowed schedule window is not blocked on load', async () => {
+  const page = await loadPage('https://youtube.com/shorts/abc', {
+    blockedSites: ['youtube.com/shorts'], schedules: { 'youtube.com/shorts': openWindowNow() }
+  });
+  assert.strictEqual(page.isBlockScreen(), false);
+  page.close();
+});
+
+test('content: a domain rule inside its allowed schedule window is not blocked on load', async () => {
+  const page = await loadPage('https://www.youtube.com/feed', {
+    blockedSites: ['youtube.com'], schedules: { 'youtube.com': openWindowNow() }
+  });
+  assert.strictEqual(page.isBlockScreen(), false);
+  page.close();
+});
+
+test('content: a schedule for a different rule does not unblock this one', async () => {
+  const page = await loadPage('https://youtube.com/shorts/abc', {
+    blockedSites: ['youtube.com/shorts'], schedules: { 'youtube.com': openWindowNow() }
+  });
+  assert.strictEqual(page.isBlockScreen(), true);
+  page.close();
+});
+
+test('content: SPA navigation into a path inside its allowed window does nothing', async () => {
+  const page = await loadPage('https://youtube.com/', {
+    blockedSites: ['youtube.com/shorts'], schedules: { 'youtube.com/shorts': openWindowNow() }
+  });
+  await page.spaNavigate('https://youtube.com/shorts/abc');
+  assert.strictEqual(page.reloads, 0);
+  page.close();
+});
+
+test('content: a schedule added while the tab is open is honoured', async () => {
+  const page = await loadPage('https://youtube.com/', { blockedSites: ['youtube.com/shorts'] });
+  page.changeStorage({ schedules: { newValue: { 'youtube.com/shorts': openWindowNow() } } });
+  await page.spaNavigate('https://youtube.com/shorts/abc');
+  assert.strictEqual(page.reloads, 0);
   page.close();
 });

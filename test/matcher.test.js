@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseRule, matchesUrl, hostHasPathRule, toDnrRules } = require('./matcher.js');
+const { parseRule, matchesUrl, hostHasPathRule, toDnrRules } = require('../matcher.js');
 
 test('parseRule: bare domain has no path', () => {
   assert.deepStrictEqual(parseRule('youtube.com'), {

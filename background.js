@@ -1,7 +1,105 @@
-importScripts('matcher.js');
+importScripts('lib/domain.js', 'lib/schedule.js', 'lib/pending.js', 'matcher.js');
 
 // Background script for Website Blocker extension
 // Compatible with Chrome, Brave, Edge, and other Chromium-based browsers
+
+const PERIODIC_ALARM_NAME = 'websiteBlockerPeriodicCheck';
+
+function ensurePeriodicAlarm() {
+  chrome.alarms.create(PERIODIC_ALARM_NAME, { periodInMinutes: 1 });
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === PERIODIC_ALARM_NAME) {
+    applyDuePendingUnlocks()
+      .then(() => promoteDueSchedules())
+      .then(() => updateBlockingRules());
+  }
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensurePeriodicAlarm();
+  applyDuePendingUnlocks()
+    .then(() => promoteDueSchedules())
+    .then(() => updateBlockingRules());
+});
+
+// Apply any pending mandatory-wait-timer unlock actions whose delay has elapsed
+async function applyDuePendingUnlocks() {
+  const { pendingUnlocks = [] } = await chrome.storage.sync.get(['pendingUnlocks']);
+  if (pendingUnlocks.length === 0) return;
+
+  const now = Date.now();
+  const due = pendingUnlocks.filter((item) => isDue(item.readyAt, now));
+  if (due.length === 0) return;
+
+  const remaining = pendingUnlocks.filter((item) => !isDue(item.readyAt, now));
+
+  let disableRequested = false;
+  let removePasswordRequested = false;
+  const sitesToRemove = [];
+  for (const item of due) {
+    if (item.type === 'disable') disableRequested = true;
+    if (item.type === 'removePassword') removePasswordRequested = true;
+    if (item.type === 'removeSite' && item.site) sitesToRemove.push(item.site);
+  }
+
+  const { blockedSites = [] } = await chrome.storage.sync.get(['blockedSites']);
+  const updates = { pendingUnlocks: remaining };
+  if (disableRequested) updates.isEnabled = false;
+  if (sitesToRemove.length > 0) {
+    updates.blockedSites = blockedSites.filter((site) => !sitesToRemove.includes(site));
+
+    // Also clear any live/staged schedule data for the removed sites so a
+    // re-added site later doesn't inherit a stale schedule.
+    const { schedules = {}, pendingSchedules = {} } =
+      await chrome.storage.sync.get(['schedules', 'pendingSchedules']);
+    const nextSchedules = { ...schedules };
+    const nextPendingSchedules = { ...pendingSchedules };
+    for (const site of sitesToRemove) {
+      const domain = cleanDomain(site);
+      delete nextSchedules[domain];
+      delete nextPendingSchedules[domain];
+    }
+    updates.schedules = nextSchedules;
+    updates.pendingSchedules = nextPendingSchedules;
+  }
+  await chrome.storage.sync.set(updates);
+
+  if (removePasswordRequested) {
+    await chrome.storage.sync.remove(['passwordHash', 'passwordFailCount', 'passwordLockoutUntil']);
+  }
+
+  console.log('✅ Applied', due.length, 'due pending unlock(s):', due.map((item) => item.type));
+}
+
+// Promote any staged per-site schedule changes whose effective date has arrived
+// from `pendingSchedules` into the live `schedules` key.
+async function promoteDueSchedules() {
+  const { pendingSchedules = {}, schedules = {} } =
+    await chrome.storage.sync.get(['pendingSchedules', 'schedules']);
+  const domains = Object.keys(pendingSchedules);
+  if (domains.length === 0) return;
+
+  const today = todayDateString();
+  const nextSchedules = { ...schedules };
+  const nextPending = { ...pendingSchedules };
+  let changed = false;
+
+  for (const domain of domains) {
+    const pending = pendingSchedules[domain];
+    if (isDateDue(pending.effectiveDate, today)) {
+      nextSchedules[domain] = { enabled: pending.enabled, start: pending.start, end: pending.end };
+      delete nextPending[domain];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    await chrome.storage.sync.set({ schedules: nextSchedules, pendingSchedules: nextPending });
+    console.log('✅ Promoted schedule(s) for:', domains.filter((d) => !nextPending[d]));
+  }
+}
 
 // Browser detection for optimized experience
 const getBrowserInfo = () => {
@@ -36,22 +134,24 @@ chrome.runtime.onInstalled.addListener(async () => {
     }
     
     // Update blocking rules
+    ensurePeriodicAlarm();
     updateBlockingRules();
   } catch (error) {
     console.error('Installation error:', error);
     // Fallback initialization
-    await chrome.storage.sync.set({ 
+    await chrome.storage.sync.set({
       blockedSites: DEFAULT_BLOCKED_SITES,
       isEnabled: true,
       browserInfo: 'unknown'
     });
+    ensurePeriodicAlarm();
     updateBlockingRules();
   }
 });
 
 // Listen for storage changes and update rules
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'sync' && (changes.blockedSites || changes.isEnabled)) {
+  if (namespace === 'sync' && (changes.blockedSites || changes.isEnabled || changes.schedules)) {
     updateBlockingRules();
   }
 });
@@ -59,11 +159,11 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
 // Update declarative net request rules
 async function updateBlockingRules() {
   try {
-    const { blockedSites = [], isEnabled = true } = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
-    
+    const { blockedSites = [], isEnabled = true, schedules = {} } =
+      await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'schedules']);
+
     console.log('Updating blocking rules for Chromium browsers (Chrome/Brave/Edge). Sites:', blockedSites, 'Enabled:', isEnabled);
-    
-    // Get existing rules to clear them properly
+
     let existingRuleIds = [];
     try {
       const existingRules = await chrome.declarativeNetRequest.getDynamicRules();
@@ -72,8 +172,7 @@ async function updateBlockingRules() {
     } catch (getRulesError) {
       console.warn('Could not get existing rules:', getRulesError);
     }
-    
-    // Clear existing rules with proper IDs
+
     if (existingRuleIds.length > 0) {
       try {
         await chrome.declarativeNetRequest.updateDynamicRules({
@@ -82,7 +181,6 @@ async function updateBlockingRules() {
         console.log('✅ Cleared', existingRuleIds.length, 'existing rules');
       } catch (clearError) {
         console.warn('Could not clear some existing rules:', clearError);
-        // Try to clear with a broader range as fallback
         try {
           await chrome.declarativeNetRequest.updateDynamicRules({
             removeRuleIds: Array.from({ length: 2000 }, (_, i) => i + 1)
@@ -92,16 +190,16 @@ async function updateBlockingRules() {
         }
       }
     }
-    
+
     if (!isEnabled || blockedSites.length === 0) {
       console.log('Blocking disabled or no sites to block');
       return;
     }
-    
-    // Create new blocking rules with guaranteed unique IDs
-    const rules = BlockMatcher.toDnrRules(blockedSites, 1);
-    
-    // Add rules with better error handling
+
+    // Create new blocking rules with guaranteed unique IDs, skipping any site that is
+    // inside its scheduled allowed window right now.
+    const rules = BlockMatcher.toDnrRules(sitesBlockedNow(blockedSites, schedules, new Date()), 1);
+
     if (rules.length > 0) {
       try {
         await chrome.declarativeNetRequest.updateDynamicRules({
@@ -111,8 +209,6 @@ async function updateBlockingRules() {
         console.log('Rule IDs used:', rules.map(r => r.id));
       } catch (addError) {
         console.error('❌ Error adding new rules:', addError);
-        
-        // Try adding rules one by one to identify problematic rules
         console.log('Attempting to add rules individually...');
         let successCount = 0;
         for (const rule of rules) {
@@ -130,7 +226,6 @@ async function updateBlockingRules() {
     }
   } catch (error) {
     console.error('❌ Error updating blocking rules:', error);
-    // If declarativeNetRequest fails (can happen in some Chromium browsers), fall back to content scripts
     console.log('Falling back to content script blocking for maximum compatibility');
   }
 }
@@ -139,12 +234,12 @@ async function updateBlockingRules() {
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && tab.url) {
     try {
-      const { blockedSites = [], isEnabled = true } = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
-      
-      if (isEnabled && BlockMatcher.matchesUrl(tab.url, blockedSites)) {
+      const { blockedSites = [], isEnabled = true, schedules = {} } =
+        await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'schedules']);
+
+      if (isEnabled && isUrlCurrentlyBlocked(tab.url, blockedSites, schedules)) {
         console.log('🚫 Blocking URL:', tab.url);
-        
-        // Inject blocking message with enhanced compatibility
+
         try {
           await chrome.scripting.executeScript({
             target: { tabId: tabId },
@@ -154,7 +249,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
           console.log('✅ Successfully injected blocking message');
         } catch (injectError) {
           console.error('❌ Error injecting script (this can happen in some browsers):', injectError);
-          // Some browsers might block script injection, but content script should still work
         }
       }
     } catch (error) {
@@ -162,6 +256,20 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     }
   }
 });
+
+// Sites that are not inside a scheduled allowed window at `now`. Schedules are keyed by
+// cleanDomain(site), which for a path rule like 'youtube.com/shorts' is the rule itself.
+function sitesBlockedNow(blockedSites, schedules, now) {
+  return blockedSites.filter((site) => {
+    const allowed = isSiteAllowedBySchedule(schedules[cleanDomain(site)], now);
+    if (allowed) console.log('⏰ Skipping', cleanDomain(site), '- inside its allowed window');
+    return !allowed;
+  });
+}
+
+function isUrlCurrentlyBlocked(url, blockedSites, schedules) {
+  return BlockMatcher.matchesUrl(url, sitesBlockedNow(blockedSites, schedules, new Date()));
+}
 
 // Function to be injected into blocked pages
 function showBlockedMessage(blockedUrl) {

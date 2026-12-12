@@ -161,7 +161,16 @@
 
   // Live view of the settings. Kept current by storage.onChanged so a long-lived tab
   // honours rules added, removed, or toggled after it loaded.
-  const state = { blockedSites: [], isEnabled: true };
+  const state = { blockedSites: [], isEnabled: true, schedules: {} };
+
+  // Rules that apply right now: a site inside its scheduled allowed window is skipped.
+  // Schedules are keyed by cleanDomain(site), which for a path rule is the rule itself.
+  function sitesBlockedNow() {
+    const now = new Date();
+    return state.blockedSites.filter(
+      (site) => !isSiteAllowedBySchedule(state.schedules[cleanDomain(site)], now)
+    );
+  }
   let watcher = null;
 
   // Content scripts run in an isolated world, so patching history.pushState here would
@@ -175,7 +184,7 @@
       if (url === lastUrl) return;
       lastUrl = url;
 
-      if (state.isEnabled && BlockMatcher.matchesUrl(url, state.blockedSites)) {
+      if (state.isEnabled && BlockMatcher.matchesUrl(url, sitesBlockedNow())) {
         // Reload rather than drawing the block screen over a live SPA: the reload lands
         // on DNR or the document_start check, stops the old page (and any playing
         // media), and leaves a real history entry for Back to return from. The watcher
@@ -211,9 +220,10 @@
 
   try {
     // Get current settings with enhanced error handling
-    const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
+    const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled', 'schedules']);
     state.blockedSites = result.blockedSites || [];
     state.isEnabled = result.isEnabled !== false;
+    state.schedules = result.schedules || {};
     
     console.log('📋 Blocked sites:', state.blockedSites, 'Enabled:', state.isEnabled);
 
@@ -221,6 +231,7 @@
       if (namespace !== 'sync') return;
       if (changes.blockedSites) state.blockedSites = changes.blockedSites.newValue || [];
       if (changes.isEnabled) state.isEnabled = changes.isEnabled.newValue !== false;
+      if (changes.schedules) state.schedules = changes.schedules.newValue || {};
       syncUrlWatcher();
     });
     
@@ -230,7 +241,7 @@
     }
     
     // Check if current site should be blocked
-    const isBlocked = BlockMatcher.matchesUrl(window.location.href, state.blockedSites);
+    const isBlocked = BlockMatcher.matchesUrl(window.location.href, sitesBlockedNow());
 
     if (isBlocked) {
       renderBlockPage(window.location.href);
