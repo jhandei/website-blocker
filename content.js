@@ -4,52 +4,8 @@
 (async function() {
   console.log('🔍 Content script loaded for:', window.location.href);
   
-  try {
-    // Get current settings with enhanced error handling
-    const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
-    const blockedSites = result.blockedSites || [];
-    const isEnabled = result.isEnabled !== false;
-    
-    console.log('📋 Blocked sites:', blockedSites, 'Enabled:', isEnabled);
-    
-    if (!isEnabled) {
-      console.log('🔓 Blocking is disabled');
-      return;
-    }
-    
-    // Check if current site should be blocked
-    const currentUrl = window.location.href;
-    const hostname = window.location.hostname.toLowerCase();
-    
-    console.log('🌐 Checking hostname:', hostname);
-    
-    const isBlocked = blockedSites.some(site => {
-      const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '').toLowerCase();
-      const matches = hostname === cleanSite || hostname.endsWith('.' + cleanSite);
-      console.log(`🔍 Checking ${cleanSite} against ${hostname}: ${matches}`);
-      return matches;
-    });
-    
-    if (isBlocked) {
-      console.log('🚫 BLOCKING SITE:', hostname);
-      
-      // Immediately stop page loading (important for all browsers)
-      try {
-        window.stop();
-      } catch (e) {
-        console.log('Could not stop page loading:', e);
-      }
-      
-      // Prevent any content from loading
-      document.documentElement.style.display = 'none';
-      
-      // Additional blocking layer for enhanced security
-      if (document.body) {
-        document.body.innerHTML = '';
-      }
-    
-      // Show blocked message
-      document.documentElement.innerHTML = `
+  function BLOCK_PAGE_HTML(currentUrl) {
+    return `
         <!DOCTYPE html>
         <html>
         <head>
@@ -157,39 +113,106 @@
         </body>
         </html>
       `;
-        
-      document.documentElement.style.display = 'block';
-      
-      // Additional protection - prevent navigation attempts
-      try {
-        window.addEventListener('beforeunload', (e) => {
-          e.preventDefault();
-          return false;
-        });
-        
-        // Block any attempts to change the page content
-        const observer = new MutationObserver((mutations) => {
-          mutations.forEach((mutation) => {
-            if (mutation.type === 'childList' && mutation.target === document.documentElement) {
-              // If someone tries to replace our blocking page, restore it
-              if (!document.querySelector('.container')) {
-                location.reload();
-              }
+  }
+
+  function renderBlockPage(currentUrl) {
+    console.log('🚫 BLOCKING:', currentUrl);
+
+    try {
+      window.stop();
+    } catch (e) {
+      console.log('Could not stop page loading:', e);
+    }
+
+    document.documentElement.style.display = 'none';
+    if (document.body) {
+      document.body.innerHTML = '';
+    }
+
+    document.documentElement.innerHTML = BLOCK_PAGE_HTML(currentUrl);
+    document.documentElement.style.display = 'block';
+
+    try {
+      window.addEventListener('beforeunload', (e) => {
+        e.preventDefault();
+        return false;
+      });
+
+      const observer = new MutationObserver((mutations) => {
+        mutations.forEach((mutation) => {
+          if (mutation.type === 'childList' && mutation.target === document.documentElement) {
+            if (!document.querySelector('.container')) {
+              location.reload();
             }
-          });
+          }
         });
-        
-        observer.observe(document.documentElement, {
-          childList: true,
-          subtree: false
-        });
-        
-        console.log('✅ Site blocked successfully');
-      } catch (observerError) {
-        console.log('Observer setup failed (but blocking still works):', observerError);
+      });
+
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: false
+      });
+
+      console.log('✅ Site blocked successfully');
+    } catch (observerError) {
+      console.log('Observer setup failed (but blocking still works):', observerError);
+    }
+  }
+
+  // Content scripts run in an isolated world, so patching history.pushState here would
+  // never observe the page's own calls. Polling is the reliable option, and it is only
+  // installed on hosts that actually have a path rule.
+  function installUrlWatcher(blockedSites) {
+    let lastUrl = window.location.href;
+    let timer = null;
+
+    const check = () => {
+      const url = window.location.href;
+      if (url === lastUrl) return;
+      lastUrl = url;
+
+      if (BlockMatcher.matchesUrl(url, blockedSites)) {
+        if (timer !== null) clearInterval(timer);
+        window.removeEventListener('popstate', check);
+        window.removeEventListener('hashchange', check);
+        renderBlockPage(url);
       }
-    } else {
-      console.log('✅ Site is not blocked:', hostname);
+    };
+
+    timer = setInterval(check, 400);
+    window.addEventListener('popstate', check);
+    window.addEventListener('hashchange', check);
+
+    console.log('👀 Watching for in-app navigation on', window.location.hostname);
+  }
+
+  try {
+    // Get current settings with enhanced error handling
+    const result = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
+    const blockedSites = result.blockedSites || [];
+    const isEnabled = result.isEnabled !== false;
+    
+    console.log('📋 Blocked sites:', blockedSites, 'Enabled:', isEnabled);
+    
+    if (!isEnabled) {
+      console.log('🔓 Blocking is disabled');
+      return;
+    }
+    
+    // Check if current site should be blocked
+    const isBlocked = BlockMatcher.matchesUrl(window.location.href, blockedSites);
+
+    if (isBlocked) {
+      renderBlockPage(window.location.href);
+      return;
+    }
+
+    // Not blocked right now. If this host has any path rule, the user can still navigate
+    // into a blocked path without a page load (YouTube -> /shorts is client-side routing,
+    // so neither DNR nor document_start fires). Watch for that.
+    console.log('✅ Site is not blocked:', window.location.hostname);
+    if (BlockMatcher.hostHasPathRule(window.location.hostname, blockedSites)) {
+      installUrlWatcher(blockedSites);
     }
   } catch (error) {
     console.error('❌ Content script error:', error);
