@@ -67,7 +67,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (pendingUnlocks.length === 0) {
       pendingSection.style.display = 'none';
-      pendingList.innerHTML = '';
+      pendingList.textContent = '';
       if (pendingRenderIntervalId) {
         clearInterval(pendingRenderIntervalId);
         pendingRenderIntervalId = null;
@@ -77,24 +77,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     pendingSection.style.display = 'block';
     const now = Date.now();
-    pendingList.innerHTML = pendingUnlocks
-      .map((item) => {
-        const remaining = remainingMs(item.readyAt, now);
-        const countdown = remaining > 0 ? formatSeconds(remaining / 1000) : 'applying now...';
-        return `
-          <div class="site-item">
-            <span class="site-name">${describePendingUnlock(item)} — ${countdown}</span>
-            <button class="btn btn-danger" data-pending-id="${item.id}">Cancel</button>
-          </div>
-        `;
-      })
-      .join('');
+    pendingList.textContent = '';
+    pendingUnlocks.forEach((item) => {
+      const remaining = remainingMs(item.readyAt, now);
+      const countdown = remaining > 0 ? formatSeconds(remaining / 1000) : 'applying now...';
 
-    pendingList.querySelectorAll('button[data-pending-id]').forEach((button) => {
-      button.addEventListener('click', (e) => {
-        const id = e.target.getAttribute('data-pending-id');
-        cancelPendingUnlock(id);
-      });
+      const row = document.createElement('div');
+      row.className = 'site-item';
+      const label = document.createElement('span');
+      label.className = 'site-name';
+      label.textContent = `${describePendingUnlock(item)} — ${countdown}`;
+      const cancel = document.createElement('button');
+      cancel.className = 'btn btn-danger';
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', () => cancelPendingUnlock(item.id));
+      row.append(label, cancel);
+      pendingList.appendChild(row);
     });
 
     if (!pendingRenderIntervalId) {
@@ -291,18 +289,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     
-    // Clean up the input (remove protocol, www, trailing slash)
-    const cleanWebsite = website
-      .replace(/^(https?:\/\/)?(www\.)?/, '')
-      .replace(/\/$/, '')
-      .toLowerCase();
-    
-    console.log('Cleaned website:', cleanWebsite); // Debug log
-    
-    if (!isValidDomain(cleanWebsite)) {
-      showStatus('Please enter a valid domain (e.g., example.com)', 'error');
+    const rule = BlockMatcher.parseRule(website);
+
+    if (!rule) {
+      showStatus('Enter a domain or path (e.g., example.com or example.com/path)', 'error');
       return;
     }
+
+    // Store the canonical form so 'youtube.com/shorts/**' and 'youtube.com/shorts'
+    // are recognised as the same rule.
+    const cleanWebsite = rule.host + (rule.path || '');
     
     try {
       console.log('Getting storage...'); // Debug log
@@ -393,80 +389,74 @@ document.addEventListener('DOMContentLoaded', async () => {
     return 'Always blocked';
   }
 
-  // Display the list of blocked sites (with per-site schedule editor)
-  async function displayBlockedSites(sites) {
-    if (sites.length === 0) {
-      sitesList.innerHTML = '<div class="empty-state">No websites blocked yet</div>';
-      return;
-    }
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
 
+  // Display the list of blocked sites (with per-site schedule editor). Built with DOM
+  // nodes rather than an HTML string: entries may be paths containing characters like '"'.
+  async function displayBlockedSites(sites) {
     const { schedules = {}, pendingSchedules = {} } =
       await chrome.storage.sync.get(['schedules', 'pendingSchedules']);
 
-    sitesList.innerHTML = sites
-      .map((site) => {
-        const domain = cleanDomain(site);
-        const schedule = schedules[domain];
-        const pending = pendingSchedules[domain];
-        const statusText = describeSchedule(schedule, pending);
-        const source = pending || schedule || {};
-        const start = source.start || '18:00';
-        const end = source.end || '19:00';
-        const checked = schedule && schedule.enabled ? 'checked' : '';
+    sitesList.textContent = '';
 
-        return `
-          <div class="site-item">
-            <div class="site-row">
-              <span class="site-name">${site}</span>
-              <div class="site-actions">
-                <button class="btn btn-small btn-schedule-toggle" data-site="${site}">⏰</button>
-                <button class="btn btn-danger" data-site="${site}">Remove</button>
-              </div>
-            </div>
-            <div class="schedule-status">${statusText}</div>
-            <div class="schedule-editor" data-editor-for="${site}" style="display:none;">
-              <label><input type="checkbox" class="schedule-enabled-input" data-site="${site}" ${checked}> Allow during window</label>
-              <input type="time" class="schedule-start-input" data-site="${site}" value="${start}">
-              <span>to</span>
-              <input type="time" class="schedule-end-input" data-site="${site}" value="${end}">
-              <button class="btn btn-primary btn-small schedule-save-btn" data-site="${site}">Save</button>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
+    if (sites.length === 0) {
+      sitesList.appendChild(el('div', 'empty-state', 'No websites blocked yet'));
+      return;
+    }
 
-    sitesList.querySelectorAll('.btn-danger[data-site]').forEach((button) => {
-      button.addEventListener('click', (e) => {
-        const site = e.target.getAttribute('data-site');
-        if (site) {
-          removeWebsite(site);
-        }
+    sites.forEach((site) => {
+      const domain = cleanDomain(site);
+      const schedule = schedules[domain];
+      const pending = pendingSchedules[domain];
+      const source = pending || schedule || {};
+
+      const item = el('div', 'site-item');
+
+      const row = el('div', 'site-row');
+      const actions = el('div', 'site-actions');
+      const toggleBtn = el('button', 'btn btn-small btn-schedule-toggle', '⏰');
+      const removeBtn = el('button', 'btn btn-danger', 'Remove');
+      actions.append(toggleBtn, removeBtn);
+      row.append(el('span', 'site-name', site), actions);
+
+      const editor = el('div', 'schedule-editor');
+      editor.style.display = 'none';
+
+      const enabledInput = el('input', 'schedule-enabled-input');
+      enabledInput.type = 'checkbox';
+      enabledInput.checked = !!(schedule && schedule.enabled);
+      const label = el('label');
+      label.append(enabledInput, ' Allow during window');
+
+      const startInput = el('input', 'schedule-start-input');
+      startInput.type = 'time';
+      startInput.value = source.start || '18:00';
+      const endInput = el('input', 'schedule-end-input');
+      endInput.type = 'time';
+      endInput.value = source.end || '19:00';
+
+      const saveBtn = el('button', 'btn btn-primary btn-small schedule-save-btn', 'Save');
+      editor.append(label, startInput, el('span', '', 'to'), endInput, saveBtn);
+
+      item.append(row, el('div', 'schedule-status', describeSchedule(schedule, pending)), editor);
+      sitesList.appendChild(item);
+
+      removeBtn.addEventListener('click', () => removeWebsite(site));
+      toggleBtn.addEventListener('click', () => {
+        editor.style.display = editor.style.display === 'none' ? 'flex' : 'none';
       });
-    });
-
-    sitesList.querySelectorAll('.btn-schedule-toggle').forEach((button) => {
-      button.addEventListener('click', (e) => {
-        const site = e.target.getAttribute('data-site');
-        const editor = sitesList.querySelector(`.schedule-editor[data-editor-for="${site}"]`);
-        if (editor) {
-          editor.style.display = editor.style.display === 'none' ? 'flex' : 'none';
-        }
-      });
-    });
-
-    sitesList.querySelectorAll('.schedule-save-btn').forEach((button) => {
-      button.addEventListener('click', (e) => {
-        const site = e.target.getAttribute('data-site');
-        saveSiteSchedule(site);
-      });
+      saveBtn.addEventListener('click', () => saveSiteSchedule(site, editor));
     });
   }
 
   // Save (or clear) the allowed-window schedule for a single site
-  async function saveSiteSchedule(site) {
+  async function saveSiteSchedule(site, editor) {
     const domain = cleanDomain(site);
-    const editor = sitesList.querySelector(`.schedule-editor[data-editor-for="${site}"]`);
     const enabledInput = editor.querySelector('.schedule-enabled-input');
     const startInput = editor.querySelector('.schedule-start-input');
     const endInput = editor.querySelector('.schedule-end-input');
@@ -534,12 +524,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     setTimeout(() => {
       status.style.display = 'none';
     }, 3000);
-  }
-  
-  // Validate domain format
-  function isValidDomain(domain) {
-    const domainRegex = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
-    return domainRegex.test(domain) && domain.includes('.');
   }
   
   // Password management functions
@@ -887,10 +871,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Check if it's already blocked
         const result = await chrome.storage.sync.get(['blockedSites']);
         const blockedSites = result.blockedSites || [];
-        const isAlreadyBlocked = blockedSites.some(site => {
-          const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '').toLowerCase();
-          return cleanSite === cleanHostname || hostname === cleanSite;
-        });
+        const isAlreadyBlocked = BlockMatcher.matchesUrl(tab.url, blockedSites);
         
         if (isAlreadyBlocked) {
           // Show that current site is already blocked

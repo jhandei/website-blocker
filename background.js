@@ -1,4 +1,4 @@
-importScripts('lib/domain.js', 'lib/schedule.js', 'lib/pending.js');
+importScripts('lib/domain.js', 'lib/schedule.js', 'lib/pending.js', 'matcher.js');
 
 // Background script for Website Blocker extension
 // Compatible with Chrome, Brave, Edge, and other Chromium-based browsers
@@ -196,38 +196,9 @@ async function updateBlockingRules() {
       return;
     }
 
-    const now = new Date();
-    const rules = [];
-    let ruleId = 1;
-
-    blockedSites.forEach((site) => {
-      const cleanSite = cleanDomain(site);
-
-      if (isSiteAllowedBySchedule(schedules[cleanSite], now)) {
-        console.log('⏰ Skipping block rule for', cleanSite, '- inside its allowed window');
-        return;
-      }
-
-      rules.push({
-        id: ruleId++,
-        priority: 1,
-        action: { type: "block" },
-        condition: {
-          urlFilter: `*://*.${cleanSite}/*`,
-          resourceTypes: ["main_frame"]
-        }
-      });
-
-      rules.push({
-        id: ruleId++,
-        priority: 1,
-        action: { type: "block" },
-        condition: {
-          urlFilter: `*://${cleanSite}/*`,
-          resourceTypes: ["main_frame"]
-        }
-      });
-    });
+    // Create new blocking rules with guaranteed unique IDs, skipping any site that is
+    // inside its scheduled allowed window right now.
+    const rules = BlockMatcher.toDnrRules(sitesBlockedNow(blockedSites, schedules, new Date()), 1);
 
     if (rules.length > 0) {
       try {
@@ -286,17 +257,18 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   }
 });
 
+// Sites that are not inside a scheduled allowed window at `now`. Schedules are keyed by
+// cleanDomain(site), which for a path rule like 'youtube.com/shorts' is the rule itself.
+function sitesBlockedNow(blockedSites, schedules, now) {
+  return blockedSites.filter((site) => {
+    const allowed = isSiteAllowedBySchedule(schedules[cleanDomain(site)], now);
+    if (allowed) console.log('⏰ Skipping', cleanDomain(site), '- inside its allowed window');
+    return !allowed;
+  });
+}
+
 function isUrlCurrentlyBlocked(url, blockedSites, schedules) {
-  try {
-    const hostname = new URL(url).hostname.toLowerCase();
-    return blockedSites.some((site) => {
-      if (!hostnameMatchesDomain(hostname, site)) return false;
-      const cleanSite = cleanDomain(site);
-      return !isSiteAllowedBySchedule(schedules[cleanSite], new Date());
-    });
-  } catch (error) {
-    return false;
-  }
+  return BlockMatcher.matchesUrl(url, sitesBlockedNow(blockedSites, schedules, new Date()));
 }
 
 // Function to be injected into blocked pages
