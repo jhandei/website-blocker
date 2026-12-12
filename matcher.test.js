@@ -121,12 +121,44 @@ test('toDnrRules: domain rule emits the original pair of filters', () => {
   assert.deepStrictEqual(rules[0].condition.resourceTypes, ['main_frame']);
 });
 
-test('toDnrRules: path rule terminates with the DNR separator', () => {
+test('toDnrRules: path rule emits one anchored regexFilter covering subdomains', () => {
   const rules = toDnrRules(['youtube.com/shorts'], 1);
-  assert.deepStrictEqual(rules.map(r => r.condition.urlFilter), [
-    '*://youtube.com/shorts^',
-    '*://*.youtube.com/shorts^'
-  ]);
+  assert.strictEqual(rules.length, 1);
+  assert.strictEqual(rules[0].condition.urlFilter, undefined);
+  assert.strictEqual(typeof rules[0].condition.regexFilter, 'string');
+  assert.deepStrictEqual(rules[0].condition.resourceTypes, ['main_frame']);
+});
+
+// DNR must never block a URL matchesUrl allows: a network-level block cannot be undone in-page.
+test('toDnrRules: path rules never over-block relative to matchesUrl', () => {
+  const entries = ['youtube.com/shorts', 'youtube.com/watch?v=abc', 'en.wikipedia.org/wiki/c', 'x.com/a.b'];
+  const urls = [
+    'https://youtube.com/shorts', 'https://youtube.com/shorts/x', 'https://m.youtube.com/shorts?a=1',
+    'https://youtube.com/shorts#frag', 'https://youtube.com:443/shorts/x',
+    'https://youtube.com/shortsomething', 'https://youtube.com/shorts&x', 'https://youtube.com/shorts;x',
+    'https://youtube.com/watch?v=abc', 'https://youtube.com/watch?v=abc&t=1', 'https://youtube.com/watch?v=abcd',
+    'https://en.wikipedia.org/wiki/C', 'https://en.wikipedia.org/wiki/C++', 'https://en.wikipedia.org/wiki/C!',
+    'https://x.com/a.b', 'https://x.com/aXb',
+    'https://web.archive.org/web/2024/https://www.youtube.com/shorts/x',
+    'https://example.com/foo.youtube.com/shorts', 'https://notyoutube.com/shorts',
+    'https://youtube.com@evil.com/shorts', 'https://youtube.com.evil.com/shorts'
+  ];
+  for (const entry of entries) {
+    const [rule] = toDnrRules([entry], 1);
+    const re = new RegExp(rule.condition.regexFilter, 'i');  // DNR matching is case-insensitive by default
+    for (const url of urls) {
+      if (re.test(url)) {
+        assert.strictEqual(matchesUrl(url, [entry]), true, `DNR over-blocks ${url} for rule ${entry}`);
+      }
+    }
+  }
+});
+
+test('toDnrRules: path regexFilter still blocks the straightforward hard loads', () => {
+  const re = new RegExp(toDnrRules(['youtube.com/shorts'], 1)[0].condition.regexFilter, 'i');
+  for (const url of ['https://youtube.com/shorts/abc', 'https://www.youtube.com/shorts', 'http://m.youtube.com/Shorts?x=1']) {
+    assert.strictEqual(re.test(url), true, url);
+  }
 });
 
 test('toDnrRules: wildcard path rules emit no DNR rule at all', () => {
@@ -135,7 +167,7 @@ test('toDnrRules: wildcard path rules emit no DNR rule at all', () => {
 
 test('toDnrRules: ids stay unique and sequential across mixed entries', () => {
   const rules = toDnrRules(['youtube.com', 'reddit.com/r/*/comments', 'x.com/explore'], 1);
-  assert.deepStrictEqual(rules.map(r => r.id), [1, 2, 3, 4]);
+  assert.deepStrictEqual(rules.map(r => r.id), [1, 2, 3]);
 });
 
 test('toDnrRules: malformed entries are skipped', () => {

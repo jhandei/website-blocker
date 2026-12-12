@@ -71,13 +71,18 @@
     });
   }
 
-  function blockRule(id, urlFilter) {
+  function blockRule(id, condition) {
+    condition.resourceTypes = ['main_frame'];
     return {
       id: id,
       priority: 1,
       action: { type: 'block' },
-      condition: { urlFilter: urlFilter, resourceTypes: ['main_frame'] }
+      condition: condition
     };
+  }
+
+  function escapeRegex(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
   function toDnrRules(entries, startId) {
@@ -85,22 +90,28 @@
     var rules = [];
 
     (entries || []).map(parseRule).filter(Boolean).forEach(function (rule) {
-      var suffix;
       if (rule.path === null) {
-        suffix = '/*';
-      } else if (rule.path.indexOf('*') !== -1) {
+        rules.push(blockRule(id++, { urlFilter: '*://' + rule.host + '/*' }));
+        rules.push(blockRule(id++, { urlFilter: '*://*.' + rule.host + '/*' }));
+        return;
+      }
+
+      if (rule.path.indexOf('*') !== -1) {
         // DNR's '*' crosses '/', so it is looser than pathToRegex. Emitting a rule here
         // could block a URL matchesUrl would allow, and a network-level block cannot be
         // undone in-page. The content script enforces these instead.
         return;
-      } else {
-        // '^' is DNR's separator character; it also matches end-of-URL, which reproduces
-        // the ($|[/?]) boundary from pathToRegex.
-        suffix = rule.path + '^';
       }
 
-      rules.push(blockRule(id++, '*://' + rule.host + suffix));
-      rules.push(blockRule(id++, '*://*.' + rule.host + suffix));
+      // A urlFilter can't express pathToRegex's boundary: its '^' separator also matches
+      // '&', '+', ';' and more, and it is an unanchored substring match. A regexFilter
+      // anchored at the scheme reproduces matchesUrl exactly: same host test (the host or
+      // any subdomain, optional port), same ($|[/?]) boundary ('#' too, since matchesUrl
+      // ignores the fragment). DNR regexFilter is case-insensitive by default.
+      rules.push(blockRule(id++, {
+        regexFilter: '^https?://([^/?#@]*\\.)?' + escapeRegex(rule.host) +
+          '(:[0-9]+)?' + escapeRegex(rule.path) + '($|[/?#])'
+      }));
     });
 
     return rules;
