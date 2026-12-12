@@ -23,7 +23,7 @@
   "content_scripts": [
     {
       "matches": ["*://*/*"],
-      "js": ["content.js"],
+      "js": ["matcher.js", "content.js"],
       "run_at": "document_start"
     }
   ],

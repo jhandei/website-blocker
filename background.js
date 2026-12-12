@@ -1,3 +1,5 @@
+importScripts('matcher.js');
+
 // Background script for Website Blocker extension
 // Compatible with Chrome, Brave, Edge, and other Chromium-based browsers
 
@@ -97,35 +99,7 @@ async function updateBlockingRules() {
     }
     
     // Create new blocking rules with guaranteed unique IDs
-    const rules = [];
-    let ruleId = 1; // Start with ID 1 and increment for each rule
-    
-    blockedSites.forEach((site, index) => {
-      // Remove protocol and www if present
-      const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '');
-      
-      // Rule for subdomains (*.example.com)
-      rules.push({
-        id: ruleId++,
-        priority: 1,
-        action: { type: "block" },
-        condition: {
-          urlFilter: `*://*.${cleanSite}/*`,
-          resourceTypes: ["main_frame"]
-        }
-      });
-      
-      // Rule for exact domain (example.com)
-      rules.push({
-        id: ruleId++,
-        priority: 1,
-        action: { type: "block" },
-        condition: {
-          urlFilter: `*://${cleanSite}/*`,
-          resourceTypes: ["main_frame"]
-        }
-      });
-    });
+    const rules = BlockMatcher.toDnrRules(blockedSites, 1);
     
     // Add rules with better error handling
     if (rules.length > 0) {
@@ -167,7 +141,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     try {
       const { blockedSites = [], isEnabled = true } = await chrome.storage.sync.get(['blockedSites', 'isEnabled']);
       
-      if (isEnabled && isBlocked(tab.url, blockedSites)) {
+      if (isEnabled && BlockMatcher.matchesUrl(tab.url, blockedSites)) {
         console.log('🚫 Blocking URL:', tab.url);
         
         // Inject blocking message with enhanced compatibility
@@ -188,21 +162,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     }
   }
 });
-
-// Check if URL is blocked
-function isBlocked(url, blockedSites) {
-  try {
-    const urlObj = new URL(url);
-    const hostname = urlObj.hostname.toLowerCase();
-    
-    return blockedSites.some(site => {
-      const cleanSite = site.replace(/^(https?:\/\/)?(www\.)?/, '').toLowerCase();
-      return hostname === cleanSite || hostname.endsWith('.' + cleanSite);
-    });
-  } catch (error) {
-    return false;
-  }
-}
 
 // Function to be injected into blocked pages
 function showBlockedMessage(blockedUrl) {
