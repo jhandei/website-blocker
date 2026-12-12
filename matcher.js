@@ -31,7 +31,43 @@
     return { host: host, path: path || null, source: entry };
   }
 
-  var BlockMatcher = { parseRule: parseRule };
+  // Prefix match, anchored at the start, required to end on a segment boundary.
+  // '*' matches within a single path segment only.
+  function pathToRegex(path) {
+    var escaped = path
+      .replace(/[.+?^${}()|[\]\\]/g, '\\$&')  // note: '*' is deliberately NOT escaped
+      .replace(/\*/g, '[^/]*');
+    return new RegExp('^' + escaped + '($|[/?])');
+  }
+
+  function hostMatches(hostname, host) {
+    return hostname === host || hostname.endsWith('.' + host);
+  }
+
+  function matchesUrl(url, entries) {
+    var u;
+    try {
+      u = new URL(url);
+    } catch (e) {
+      return false;
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+
+    var hostname = u.hostname.toLowerCase();
+    var target = (u.pathname + u.search).toLowerCase();
+
+    return (entries || []).map(parseRule).filter(Boolean).some(function (rule) {
+      if (!hostMatches(hostname, rule.host)) return false;
+      if (rule.path === null) return true;
+      return pathToRegex(rule.path).test(target);
+    });
+  }
+
+  var BlockMatcher = {
+    parseRule: parseRule,
+    pathToRegex: pathToRegex,
+    matchesUrl: matchesUrl
+  };
 
   root.BlockMatcher = BlockMatcher;
   if (typeof module !== 'undefined' && module.exports) module.exports = BlockMatcher;
